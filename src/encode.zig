@@ -53,7 +53,7 @@ fn unsupported(comptime T: type) []const u8 {
 fn aegisForm(comptime T: type) Form {
     return switch (T.aegis_scalar.kind) {
         .count, .id, .nonzero, .counter => if (@bitSizeOf(T.Representation) > 64) .wide else if (@typeInfo(T.Representation).int.signedness == .signed) .int else .uint,
-        .instant => if (T.Clock == .real) .instant else if (@bitSizeOf(T.Representation) > 64) .wide else .int,
+        .instant => if (T.aegis_scalar.clock == .real) .instant else if (@bitSizeOf(T.Representation) > 64) .wide else .int,
         else => if (@hasDecl(T, "format")) .formatted else .tag,
     };
 }

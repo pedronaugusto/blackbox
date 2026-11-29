@@ -156,7 +156,6 @@ pub fn dev(b: *std.Build, tools: type) void {
     check.dependOn(&example.step);
     tools.preflight.addCi(b, p, .{
         .tests = test_step,
-        .portable_tests = true,
         .hardened = .{ .fuzz_step = "test", .tsan_step = "test" },
     });
     // A consumer in each configuration of ci/workflow.json: blackbox, almanac and aegis, strand
