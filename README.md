@@ -6,9 +6,17 @@ secret cannot reach a log (refused at compile time), no record is lost silently 
 are counted and reported), and there is no thread-local context: a span or a producer is a value
 handed where it is used. Built on aegis and almanac.
 
-Status: in development, before 0.1.0. A program that imports `blackbox_chronicle` holds two strands,
-blackbox's (a49e6c5, for its JSON writer) and chronicle's own (cb3d74c), as separate packages, until
-the family pins to released versions; the same holds for xenoglyph.
+## Install
+
+Requires Zig 0.17. Fetch with `zig fetch --save git+https://github.com/pedronaugusto/blackbox`,
+then obtain the `blackbox` module through `b.dependency` and add it to your executable's imports.
+blackbox depends on aegis and almanac. The sinks are modules of their own: `blackbox_jsonl`
+over strand, and `blackbox_chronicle` over chronicle and strand. Both are lazy dependencies,
+fetched with blackbox and compiled only into a program that imports the sink.
+
+## Status
+
+Its first release is 0.1.0. [The design](docs/design.md) says how it is built.
 
 ## Usage
 
@@ -133,6 +141,12 @@ drainer.cancel(io) catch |err| switch (err) {
 
 A failed append loses its batch: the records are counted (`lostRecords`), the cause kept
 (`appendFailure`), and the sink's failure counted by the logger (`Logger.sinkStatus`).
+
+## Stability
+
+blackbox is 0.x and tracks Zig 0.17.x. A breaking change comes only in a minor release (0.1 to
+0.2), with a CHANGELOG entry saying what changed and what to write instead; a patch release
+never breaks.
 
 ## Licence
 

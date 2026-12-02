@@ -1,6 +1,6 @@
 .{
     .name = .blackbox,
-    .version = "0.0.0",
+    .version = "0.1.0",
     .minimum_zig_version = "0.17.0",
     .fingerprint = 0xbd0f6e760e8d8214,
     .paths = .{ "build.zig", "build.zig.zon", "src", "README.md", "CHANGELOG.md", "LICENSE" },
@@ -33,8 +33,8 @@
             .hash = "shakedown-0.6.0-BR8U40a_HACUiQkjsIdL8NtBAxaGs8uilYs92S0YDMXp",
         },
         .preflight = .{
-            .url = "git+https://github.com/pedronaugusto/preflight#8a3c888cd048ecb522290aa32c96cd6528afd7ca",
-            .hash = "preflight-0.19.0-LX1ZwsJaIAC5FnwruUWz2GcABLrLnIY9MICowqN7t2zY",
+            .url = "git+https://github.com/pedronaugusto/preflight#e793930d01072c548ecfce29deb6dc101bf42d5a",
+            .hash = "preflight-0.20.0-LX1ZwrIOIQAYbbGAoE3d5N4dQcKhQhiE_32jnhR7rYLG",
         },
     },
 }
