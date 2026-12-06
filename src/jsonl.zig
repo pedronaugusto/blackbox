@@ -48,9 +48,15 @@ pub const JsonlSink = struct {
         path: []const u8,
         buffer: []u8,
         /// Null once an open failed, until one succeeds.
-        writer: ?Io.File.Writer,
+        opened: ?Opened,
         /// Why the last open failed.
         failure: ?OpenError = null,
+    };
+
+    /// The file the sink has open, which it owns and closes, and the writer at its end.
+    pub const Opened = struct {
+        file: aegis.own.File,
+        writer: Io.File.Writer,
     };
 
     /// What opening the file fails with.
@@ -69,7 +75,7 @@ pub const JsonlSink = struct {
     /// the file. The sink is used where it was made: it holds the file's writer.
     pub fn open(io: Io, dir: Io.Dir, path: []const u8, buffer: []u8, options: Options) OpenError!JsonlSink {
         return .{
-            .output = .{ .file = .{ .dir = .of(dir), .path = path, .buffer = buffer, .writer = try append(io, dir, path, buffer) } },
+            .output = .{ .file = .{ .dir = .of(dir), .path = path, .buffer = buffer, .opened = try append(io, dir, path, buffer) } },
             .options = options,
         };
     }
@@ -111,7 +117,7 @@ pub const JsonlSink = struct {
         const self: *JsonlSink = @fieldParentPtr("sink", sink);
         switch (self.output) {
             .writer => |w| try w.flush(),
-            .file => |*f| if (f.writer) |*w| try w.interface.flush(),
+            .file => |*f| if (f.opened) |*o| try o.writer.interface.flush(),
         }
     }
 
@@ -121,19 +127,19 @@ pub const JsonlSink = struct {
         switch (self.output) {
             .writer => |w| return w,
             .file => |*f| {
-                if (self.asked.swap(.no, .acq_rel) == .yes or f.writer == null) {
+                if (self.asked.swap(.no, .acq_rel) == .yes or f.opened == null) {
                     // What the old file holds unwritten goes to it before it closes; a failure
                     // there loses that, fails this record so it is counted, and the new file
                     // still opens.
                     const flushed = closeFile(f, io);
-                    f.writer = append(io, f.dir.get(), f.path, f.buffer) catch |err| {
+                    f.opened = append(io, f.dir.get(), f.path, f.buffer) catch |err| {
                         f.failure = err;
                         return error.WriteFailed;
                     };
                     f.failure = null;
                     try flushed;
                 }
-                return &f.writer.?.interface;
+                return &f.opened.?.writer.interface;
             },
         }
     }
@@ -141,21 +147,21 @@ pub const JsonlSink = struct {
 
 /// Flushes and closes `f`'s file, if it has one open; it is closed either way.
 fn closeFile(f: *JsonlSink.Appended, io: Io) Io.Writer.Error!void {
-    if (f.writer) |*w| {
-        const flushed = w.interface.flush();
-        w.file.close(io);
-        f.writer = null;
+    if (f.opened) |*o| {
+        const flushed = o.writer.interface.flush();
+        o.file.deinit(io);
+        f.opened = null;
         return flushed;
     }
 }
 
-/// The file at `path`, created if it is not there, with a writer at its end.
-fn append(io: Io, dir: Io.Dir, path: []const u8, buffer: []u8) JsonlSink.OpenError!Io.File.Writer {
+/// The file at `path`, created if it is not there, owned, with a writer at its end.
+fn append(io: Io, dir: Io.Dir, path: []const u8, buffer: []u8) JsonlSink.OpenError!JsonlSink.Opened {
     const file = try dir.createFile(io, path, .{ .truncate = false });
     errdefer file.close(io);
     var w = file.writer(io, buffer);
     try w.seekToUnbuffered(try file.length(io));
-    return w;
+    return .{ .file = .init(file), .writer = w };
 }
 
 /// One record as one JSON line, its newline included.
