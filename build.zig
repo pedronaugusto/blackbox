@@ -160,7 +160,7 @@ pub fn dev(b: *std.Build, tools: type) void {
     });
     // A consumer in each configuration of ci/workflow.json: blackbox, almanac and aegis, strand
     // with an optional module, chronicle with the chronicle sink; nothing of blackbox's development.
-    tools.preflight.addConsumerCheck(b, p, .{ .package = "blackbox", .program = p.path("ci/consumer.zig"), .modules = &.{ "blackbox", "blackbox_jsonl", "blackbox_chronicle" }, .packages = &.{ p.dependency("aegis", .{ .target = target, .optimize = optimize }), p.dependency("almanac", .{ .target = target, .optimize = optimize }), strand, chronicle } });
+    tools.preflight.addConsumerCheck(b, p, .{ .package = "blackbox", .program = p.path("ci/consumer.zig"), .modules = &.{ "blackbox", "blackbox_jsonl", "blackbox_chronicle" } });
 }
 
 /// What each case of src/testing/secret_rejected.zig is refused with.
