@@ -26,3 +26,7 @@ All notable changes to blackbox are documented here. The format follows
   call, and after a producer renders its own ring, so a sink may batch what one of those renders.
 - A turn of the drain stops, naming it, at a queued record that runs past what its writer
   published, where it read on a lap at a time and rendered with no end.
+
+### Changed
+
+- Requires Zig 0.17.1 (`minimum_zig_version`), the family's Zig.
