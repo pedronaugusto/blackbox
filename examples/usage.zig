@@ -4,7 +4,11 @@
 const std = @import("std");
 const blackbox = @import("blackbox");
 
-pub const std_options: std.Options = .{ .logFn = blackbox.std_log.logFn };
+pub const std_options: std.Options = .{
+    .logFn = blackbox.std_log.logFn,
+    // The compile-time floor, std's: a release build's would be info, and the span's debug record would not exist.
+    .log_level = .debug,
+};
 
 pub fn main(init: std.process.Init) !void {
     const gpa = init.gpa;

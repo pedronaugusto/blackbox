@@ -42,7 +42,8 @@ span.end(io);
 
 `std.log` routed through the logger, so a library's records reach the same sinks (the program sets
 `pub const std_options: std.Options = .{ .logFn = blackbox.std_log.logFn };`; std's `log_level` and
-`log_scope_levels` are blackbox's compile-time floors too):
+`log_scope_levels` are blackbox's compile-time floors too, and std's `log_level` is `info` in a release build,
+so a program that keeps debug or trace records there sets it, as the example does):
 
 <!-- BEGIN GENERATED zig build docs -- std-log -->
 ```zig

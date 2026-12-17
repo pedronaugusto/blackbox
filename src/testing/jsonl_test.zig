@@ -49,21 +49,42 @@ test "jsonl: ids in hex at their full width, a span's scope, and a message's byt
     try testing.expectEqualStrings("{\"time\":\"2023-11-14T22:13:20.123Z\",\"level\":\"WARN\",\"scope\":\"pool\",\"msg\":\"slow\\u0001\\\"\",\"trace\":\"00000000000000000000000000000abc\",\"span\":\"00000000000000ff\"}\n", out.written());
 }
 
+test "jsonl: every level by slog's name, TRACE below them, whatever the build's floor" {
+    inline for (.{
+        .{ blackbox.Level.trace, "TRACE" }, .{ blackbox.Level.debug, "DEBUG" }, .{ blackbox.Level.info, "INFO" },
+        .{ blackbox.Level.warn, "WARN" },   .{ blackbox.Level.err, "ERROR" },
+    }) |case| {
+        // Written as a record's bytes, past the logger: a release build's floor never makes a trace record.
+        var bytes: [blackbox.Record.header_bytes]u8 = undefined;
+        blackbox.Record.writeHeader(&bytes, .{
+            .site = blackbox.Site.of(case[0], .db, "m"),
+            .at = @import("almanac").Timestamp.fromRaw(0),
+            .scope = "db",
+        }, blackbox.Record.header_bytes, 0);
+        const record = blackbox.Record.read(&bytes);
+        var out: std.Io.Writer.Allocating = .init(testing.allocator);
+        defer out.deinit();
+        try @import("blackbox_jsonl").render(&out.writer, &record, .{});
+        try testing.expectEqualStrings("\"level\":\"" ++ case[1] ++ "\",\"scope\":\"db\",\"msg\":\"m\"}\n", afterTime(out.written()));
+    }
+}
+
 test "jsonl: spans' ids in hex, and floats JSON has no number for as strings" {
     const io = testing.io;
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
     var sink: JsonlSink = .init(&out.writer, .{});
-    var logger: blackbox.Logger = try .init(testing.allocator, &.{&sink.sink}, .{ .level = .trace });
+    var logger: blackbox.Logger = try .init(testing.allocator, &.{&sink.sink}, .{});
     defer logger.deinit(io);
     const log = logger.scoped(.db);
-    var span = log.span(io, .debug, "query", .{});
-    span.trace(io, "odd", .{ .nan = std.math.nan(f64), .up = std.math.inf(f64), .down = -std.math.inf(f64) });
+    // At info, which every build mode's compile-time floor admits (a release build's is info).
+    var span = log.span(io, .info, "query", .{});
+    span.info(io, "odd", .{ .nan = std.math.nan(f64), .up = std.math.inf(f64), .down = -std.math.inf(f64) });
     span.end(io);
     const parsed = try strand.json.parseStdValue(testing.allocator, std.mem.sliceTo(out.written(), '\n'), .{});
     defer parsed.deinit();
     const o = parsed.value.object;
-    try testing.expectEqualStrings("TRACE", o.get("level").?.string);
+    try testing.expectEqualStrings("INFO", o.get("level").?.string);
     try testing.expectEqualStrings("NaN", o.get("nan").?.string);
     try testing.expectEqualStrings("Infinity", o.get("up").?.string);
     try testing.expectEqualStrings("-Infinity", o.get("down").?.string);
