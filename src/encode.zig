@@ -381,6 +381,7 @@ pub const Iterator = struct {
 };
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 
 fn roundTrip(fields: anytype, limit: usize, buffer: []u8) Iterator {
     const m = measure(fields);
@@ -411,22 +412,22 @@ test "every kind round trips" {
         .wide = @as(u128, 1) << 100,
         .negative = -5,
     }, 1024, &buffer);
-    try testing.expectEqual(@as(u64, 200), it.next().?.value.uint);
-    try testing.expectEqual(@as(i64, -7), it.next().?.value.int);
-    try testing.expectEqual(@as(f64, 0.5), it.next().?.value.float);
-    try testing.expectEqual(true, it.next().?.value.bool);
+    try expect.equal(@as(u64, 200), it.next().?.value.uint);
+    try expect.equal(@as(i64, -7), it.next().?.value.int);
+    try expect.equal(@as(f64, 0.5), it.next().?.value.float);
+    try expect.equal(true, it.next().?.value.bool);
     const path = it.next().?;
     try testing.expectEqualStrings("path", path.name);
     try testing.expectEqualStrings("/index.html", path.value.text.bytes);
     try testing.expectEqualStrings("lit", it.next().?.value.text.bytes);
     try testing.expectEqualStrings("green", it.next().?.value.text.bytes);
     try testing.expectEqualStrings("Refused", it.next().?.value.text.bytes);
-    try testing.expectEqual(Value.null, it.next().?.value);
-    try testing.expectEqual(@as(u64, 9), it.next().?.value.uint);
+    try expect.equal(Value.null, it.next().?.value);
+    try expect.equal(@as(u64, 9), it.next().?.value.uint);
     try testing.expectEqualStrings("1ms200us", it.next().?.value.text.bytes);
     try testing.expectEqualStrings("1267650600228229401496703205376", it.next().?.value.text.bytes);
-    try testing.expectEqual(@as(i64, -5), it.next().?.value.int);
-    try testing.expectEqual(@as(?Field, null), it.next());
+    try expect.equal(@as(i64, -5), it.next().?.value.int);
+    try expect.equal(@as(?Field, null), it.next());
 }
 
 test "texts past the limit are cut in order, at a character's start, and marked" {

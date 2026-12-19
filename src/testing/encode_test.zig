@@ -3,6 +3,7 @@
 //! whole; and whatever bytes a field holds, the text sink writes one line.
 const std = @import("std");
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 const shakedown = @import("shakedown");
 const gen = shakedown.gen;
 const encode = @import("../encode.zig");
@@ -37,29 +38,29 @@ fn roundTrip(_: void, case: *shakedown.Case) !void {
     const buffer = try gpa.alloc(u8, size);
     const p = encode.put(buffer, fields, &m, limit);
     try testing.expect(p.used <= size);
-    try testing.expectEqual(limit < whole, p.cut);
+    try expect.equal(limit < whole, p.cut);
     var it: encode.Iterator = .{ .bytes = buffer[0..p.used], .left = p.count };
-    try testing.expectEqual(fields.a, it.next().?.value.int);
-    try testing.expectEqual(@as(u64, fields.b), it.next().?.value.uint);
-    try testing.expectEqual(@as(u64, @bitCast(fields.c)), @as(u64, @bitCast(it.next().?.value.float)));
-    try testing.expectEqual(fields.d, it.next().?.value.bool);
+    try expect.equal(fields.a, it.next().?.value.int);
+    try expect.equal(@as(u64, fields.b), it.next().?.value.uint);
+    try expect.equal(@as(u64, @bitCast(fields.c)), @as(u64, @bitCast(it.next().?.value.float)));
+    try expect.equal(fields.d, it.next().?.value.bool);
     try expectPrefix(fields.e, it.next().?.value.text);
     const f = it.next().?.value;
-    if (fields.f) |v| try testing.expectEqual(@as(i64, v), f.int) else try testing.expectEqual(encode.Value.null, f);
+    if (fields.f) |v| try expect.equal(@as(i64, v), f.int) else try expect.equal(encode.Value.null, f);
     try expectPrefix(@tagName(fields.g), it.next().?.value.text);
     var digits: [40]u8 = undefined;
     var w: std.Io.Writer = .fixed(&digits);
     try w.print("{d}", .{fields.h});
     try expectPrefix(w.buffered(), it.next().?.value.text);
     try expectPrefix(fields.i, it.next().?.value.text);
-    try testing.expectEqual(@as(?encode.Field, null), it.next());
+    try expect.equal(@as(?encode.Field, null), it.next());
 }
 
 /// A text as encoded: the whole of `given`, or a prefix marked as cut; a prefix of valid UTF-8 is
 /// valid UTF-8.
 fn expectPrefix(given: []const u8, got: encode.Text) !void {
     try testing.expect(std.mem.startsWith(u8, given, got.bytes));
-    try testing.expectEqual(got.bytes.len < given.len, got.cut);
+    try expect.equal(got.bytes.len < given.len, got.cut);
     if (std.unicode.utf8ValidateSlice(given)) try testing.expect(std.unicode.utf8ValidateSlice(got.bytes));
 }
 
@@ -83,7 +84,7 @@ fn oneLine(_: void, case: *shakedown.Case) !void {
     var out: std.Io.Writer.Allocating = .init(gpa);
     try text_sink.render(&out.writer, &record, .{});
     const line = out.written();
-    try testing.expectEqual(@as(u8, '\n'), line[line.len - 1]);
+    try expect.equal(@as(u8, '\n'), line[line.len - 1]);
     for (line[0 .. line.len - 1]) |b| try testing.expect(b >= 0x20 and b != 0x7f);
 }
 

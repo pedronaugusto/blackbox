@@ -92,6 +92,7 @@ pub fn dev(b: *std.Build, tools: type) void {
             .{ .name = "blackbox_jsonl", .module = jsonl },
             .{ .name = "chronicle", .module = chronicle.module("chronicle") },
             .{ .name = "strand", .module = strand.module("strand") },
+            .{ .name = "shakedown", .module = shakedown.module("shakedown") },
         } },
     };
     for (module_tests) |t| {

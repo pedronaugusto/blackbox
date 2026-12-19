@@ -139,6 +139,7 @@ fn escaped(w: *std.Io.Writer, text: []const u8) std.Io.Writer.Error!void {
 }
 
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 const Site = @import("../Site.zig");
 
 fn line(fields: anytype, head: Record.Head, options: TextSink.Options) ![]u8 {
@@ -165,7 +166,7 @@ test "a field cannot forge a line" {
     const site = Site.of(.warn, .default, "bad\ninput");
     const text = try line(.{ .value = "x\n1970-01-01T00:00:00Z ERROR forged=\"yes\"" }, .{ .site = site, .at = at }, .{});
     defer testing.allocator.free(text);
-    try testing.expectEqual(@as(usize, 1), std.mem.count(u8, text, "\n"));
+    try expect.equal(@as(usize, 1), std.mem.count(u8, text, "\n"));
     try testing.expectEqualStrings("1970-01-01T00:00:00Z WARN  default: bad\\x0ainput value=\"x\\x0a1970-01-01T00:00:00Z ERROR forged=\\\"yes\\\"\"\n", text);
 }
 

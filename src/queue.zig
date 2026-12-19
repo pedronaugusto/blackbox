@@ -4,6 +4,7 @@
 //! the capacity. A record is whole at one offset, 8-byte aligned: one that would run past the end
 //! of the ring leaves a zero length word there, and the reader skips to the ring's start.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const Record = @import("Record.zig");
 
 pub const alignment = 8;
@@ -72,8 +73,8 @@ test "records stay whole across the ring's end" {
         }
         _ = round;
         const r = at(&ring, head);
-        try std.testing.expectEqual(@as(usize, 20), r.record.len);
-        try std.testing.expectEqual(@as(u8, @truncate(read)), r.record[4]);
+        try expect.equal(@as(usize, 20), r.record.len);
+        try expect.equal(@as(u8, @truncate(read)), r.record[4]);
         head = r.after;
         read += 1;
     }
@@ -81,5 +82,5 @@ test "records stay whole across the ring's end" {
 }
 
 test "a record longer than the ring never fits" {
-    try std.testing.expectEqual(@as(?Place, null), place(64, 0, 0, 65));
+    try expect.equal(@as(?Place, null), place(64, 0, 0, 65));
 }

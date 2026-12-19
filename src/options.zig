@@ -2,6 +2,7 @@
 //! `std_options.log_level` and `std_options.log_scope_levels`, which `std.log` reads, so one setting
 //! serves both. std has no trace level: a floor of `debug`, std's lowest, admits blackbox's trace.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const Level = @import("level.zig").Level;
 
 /// The floor every scope not named in `log_scope_levels` has.
@@ -20,6 +21,6 @@ fn fromStd(comptime level: std.log.Level) Level {
 }
 
 test "std's debug floor admits trace" {
-    try std.testing.expectEqual(Level.trace, fromStd(.debug));
-    try std.testing.expectEqual(Level.warn, fromStd(.warn));
+    try expect.equal(Level.trace, fromStd(.debug));
+    try expect.equal(Level.warn, fromStd(.warn));
 }

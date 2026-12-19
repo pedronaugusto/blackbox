@@ -5,6 +5,7 @@
 const std = @import("std");
 const Io = std.Io;
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 const blackbox = @import("../blackbox.zig");
 const shakedown = @import("shakedown");
 const gen = shakedown.gen;
@@ -73,8 +74,8 @@ test "logger: synchronous records pass the run-time level and reach every sink" 
     logger.setLevel(.warn);
     log.info(io, "hidden", .{});
     log.warn(io, "slow", .{ .took_ms = 900 });
-    try testing.expectEqual(@as(usize, 2), a.seen.items.len);
-    try testing.expectEqual(@as(usize, 2), b.seen.items.len);
+    try expect.equal(@as(usize, 2), a.seen.items.len);
+    try expect.equal(@as(usize, 2), b.seen.items.len);
     try testing.expect(std.mem.find(u8, a.text(), " INFO  http: answered status=200\n") != null);
     try testing.expect(std.mem.find(u8, a.text(), " WARN  http: slow took_ms=900\n") != null);
 }
@@ -91,14 +92,14 @@ test "logger: a failing sink is counted, reported to the others, and tried again
     const log = logger.scoped(.app);
     log.info(io, "one", .{});
     log.info(io, "two", .{});
-    try testing.expectEqual(@as(u64, 2), logger.sinkStatus(1).failures.raw());
-    try testing.expectEqual(@as(?anyerror, error.WriteFailed), logger.sinkStatus(1).first);
+    try expect.equal(@as(u64, 2), logger.sinkStatus(1).failures.raw());
+    try expect.equal(@as(?anyerror, error.WriteFailed), logger.sinkStatus(1).first);
     // The first failure of the run is reported once.
-    try testing.expectEqual(@as(usize, 3), good.seen.items.len);
+    try expect.equal(@as(usize, 3), good.seen.items.len);
     try testing.expectEqualStrings("sink failed", good.seen.items[1].message);
     bad.failing = false;
     log.info(io, "three", .{});
-    try testing.expectEqual(@as(usize, 1), bad.seen.items.len);
+    try expect.equal(@as(usize, 1), bad.seen.items.len);
 }
 
 test "logger: a text past max_record is cut, marked and counted" {
@@ -109,7 +110,7 @@ test "logger: a text past max_record is cut, marked and counted" {
     defer logger.deinit(io);
     const long: [3000]u8 = @splat('x');
     logger.scoped(.app).info(io, "long", .{ .body = &long });
-    try testing.expectEqual(@as(u64, 1), logger.status().cut.raw());
+    try expect.equal(@as(u64, 1), logger.status().cut.raw());
     try testing.expect(std.mem.endsWith(u8, c.text(), "x\"…\n"));
 }
 
@@ -126,11 +127,11 @@ test "logger: spans carry their ids, late fields, a duration and their parent" {
     child.end(io);
     span.record(.{ .status = 200 });
     span.end(io);
-    try testing.expectEqual(@as(usize, 3), c.seen.items.len);
+    try expect.equal(@as(usize, 3), c.seen.items.len);
     const inside = c.seen.items[0];
-    try testing.expectEqual(span.id.raw(), inside.span.?);
-    try testing.expectEqual(span.trace_id.raw(), inside.trace.?);
-    try testing.expectEqual(span.trace_id.raw(), c.seen.items[1].trace.?);
+    try expect.equal(span.id.raw(), inside.span.?);
+    try expect.equal(span.trace_id.raw(), inside.trace.?);
+    try expect.equal(span.trace_id.raw(), c.seen.items[1].trace.?);
     const lines = c.text();
     try testing.expect(std.mem.find(u8, lines, "http: inside trace=") != null);
     try testing.expect(std.mem.find(u8, lines, "http: query duration=") != null);
@@ -147,7 +148,7 @@ test "logger: a span below the floor writes nothing and still carries ids" {
     var span = logger.scoped(.app).span(io, .trace, "quiet", .{});
     span.end(io);
     try testing.expect(span.id.raw() != 0);
-    try testing.expectEqual(@as(usize, 0), c.seen.items.len);
+    try expect.equal(@as(usize, 0), c.seen.items.len);
 }
 
 test "logger: queued records render through the drain and at the call once it stops" {
@@ -159,16 +160,16 @@ test "logger: queued records render through the drain and at the call once it st
     const log = logger.scoped(.app);
     // No drain yet: at the call.
     log.info(io, "before", .{ .seq = 0 });
-    try testing.expectEqual(@as(usize, 1), c.seen.items.len);
+    try expect.equal(@as(usize, 1), c.seen.items.len);
     var drainer = try io.concurrent(Logger.drain, .{ &logger, io });
     var producer = try logger.producer(io, testing.allocator, .literal("4KiB"));
     for (1..200) |i| {
         if (i % 2 == 0) log.info(io, "shared", .{ .task = 0, .seq = i }) else producer.scoped(.app).info(io, "own", .{ .task = 1, .seq = i });
     }
     producer.release(io);
-    try testing.expectError(error.Canceled, drainer.cancel(io));
+    try expect.failure(error.Canceled, drainer.cancel(io));
     log.info(io, "after", .{ .seq = 200 });
-    try testing.expectEqual(@as(usize, 201), c.seen.items.len);
+    try expect.equal(@as(usize, 201), c.seen.items.len);
     var last: [2]u64 = .{ 0, 0 };
     for (c.seen.items[1..200]) |s| {
         try testing.expect(s.seq > last[s.task]);
@@ -187,8 +188,8 @@ test "logger: std.log reaches the installed logger, and is counted before" {
     blackbox.std_log.uninstall();
     const before = logger.status().before_install.raw();
     blackbox.std_log.logFn(.debug, .lib, "with no logger", .{});
-    try testing.expectEqual(before + 1, logger.status().before_install.raw());
-    try testing.expectEqual(@as(usize, 1), c.seen.items.len);
+    try expect.equal(before + 1, logger.status().before_install.raw());
+    try expect.equal(@as(usize, 1), c.seen.items.len);
     try testing.expectEqualStrings("opened file in 3ms", c.seen.items[0].message);
     try testing.expect(std.mem.find(u8, c.text(), " INFO  lib: opened file in 3ms\n") != null);
 }
@@ -271,7 +272,7 @@ fn delivery(_: void, case: *shakedown.Case) !void {
     run.logger = try .init(gpa, &.{&run.collect.sink}, .{ .max_record = .literal("1KiB"), .delivery = .{ .queued = .{ .capacity = .literal("1KiB"), .when_full = if (drop) .drop else .block } } });
     defer run.logger.deinit(testing.io);
     const sim = try case.sim(.{ .executor = .threads, .yield_per_million = 200_000 });
-    try testing.expectEqual(shakedown.Sim.Outcome.finished, sim.run(Run.main, .{ &run, sim.io() }));
+    try expect.equal(shakedown.Sim.Outcome.finished, sim.run(Run.main, .{ &run, sim.io() }));
     try expectDelivered(&run, drop);
 }
 
@@ -284,18 +285,18 @@ fn expectDelivered(run: *Run, drop: bool) !void {
         if (!std.mem.eql(u8, seen.message, "r")) continue;
         // In order, none twice; with drops, gaps.
         try testing.expect(seen.seq >= next[seen.task]);
-        if (!drop) try testing.expectEqual(next[seen.task], seen.seq);
+        if (!drop) try expect.equal(next[seen.task], seen.seq);
         next[seen.task] = seen.seq + 1;
         rendered += 1;
     }
     const dropped = run.logger.status().dropped.raw();
-    try testing.expectEqual(run.tasks * run.per_task, rendered + dropped);
-    if (!drop) try testing.expectEqual(@as(u64, 0), dropped);
+    try expect.equal(run.tasks * run.per_task, rendered + dropped);
+    if (!drop) try expect.equal(@as(u64, 0), dropped);
     // A running drain renders what is queued without being stopped.
-    if (run.settle and !drop) try testing.expectEqual(run.tasks * run.per_task, run.before_stop);
+    if (run.settle and !drop) try expect.equal(run.tasks * run.per_task, run.before_stop);
     // Every record was handed on: a sink was flushed after the turn, the call or the owner's
     // rendering that wrote it.
-    try testing.expectEqual(run.collect.seen.items.len, run.collect.flushed);
+    try expect.equal(run.collect.seen.items.len, run.collect.flushed);
 }
 
 test "logger: every record once per sink or counted dropped, each task's order kept, the drain stopping anywhere, and rendered while it runs" {
@@ -311,7 +312,7 @@ fn stopRace(own: bool, case: *shakedown.Case) !void {
     run.logger = try .init(gpa, &.{&run.collect.sink}, .{ .delivery = .{ .queued = .{} } });
     defer run.logger.deinit(testing.io);
     const sim = try case.sim(.{});
-    try testing.expectEqual(shakedown.Sim.Outcome.finished, sim.run(Run.main, .{ &run, sim.io() }));
+    try expect.equal(shakedown.Sim.Outcome.finished, sim.run(Run.main, .{ &run, sim.io() }));
     try expectDelivered(&run, false);
 }
 
@@ -356,10 +357,10 @@ fn stopRaceAtPoints(_: void, case: *shakedown.Case) !void {
     r.logger = try .init(testing.allocator, &.{&r.collect.sink}, .{ .delivery = .{ .queued = .{} } });
     defer r.logger.deinit(testing.io);
     const sim = try case.sim(.{});
-    try testing.expectEqual(shakedown.Sim.Outcome.finished, sim.run(StopRace.main, .{ &r, sim.io() }));
-    try testing.expectEqual(r.records, r.collect.seen.items.len);
-    for (r.collect.seen.items, 0..) |seen, seq| try testing.expectEqual(@as(u64, seq), seen.seq);
-    try testing.expectEqual(r.collect.seen.items.len, r.collect.flushed);
+    try expect.equal(shakedown.Sim.Outcome.finished, sim.run(StopRace.main, .{ &r, sim.io() }));
+    try expect.equal(r.records, r.collect.seen.items.len);
+    for (r.collect.seen.items, 0..) |seen, seq| try expect.equal(@as(u64, seq), seen.seq);
+    try expect.equal(r.collect.seen.items.len, r.collect.flushed);
 }
 
 test "logger: a drain stopping at a call's yield point strands and reorders nothing" {
@@ -391,10 +392,10 @@ test "logger: a turn renders every ring's records in time order" {
         }
         io.sleep(.fromMicroseconds(50), .awake) catch {};
     }
-    try testing.expectEqual(@as(usize, 0), c.seen.items.len);
+    try expect.equal(@as(usize, 0), c.seen.items.len);
     logger.flush(io);
-    try testing.expectEqual(@as(usize, 30), c.seen.items.len);
-    for (c.seen.items, 0..) |seen, seq| try testing.expectEqual(@as(u64, seq), seen.seq);
+    try expect.equal(@as(usize, 30), c.seen.items.len);
+    for (c.seen.items, 0..) |seen, seq| try expect.equal(@as(u64, seq), seen.seq);
     logger.core.state.store(.stopped, .seq_cst);
     a.release(io);
     b.release(io);
@@ -421,7 +422,7 @@ test "logger: a full queue drops and counts, and says so in a record of its own"
     for (c.seen.items) |seen| {
         if (std.mem.eql(u8, seen.message, "records dropped")) reported = seen.seq else rendered += 1;
     }
-    try testing.expectEqual(@as(usize, 20), rendered + dropped);
+    try expect.equal(@as(usize, 20), rendered + dropped);
     try testing.expect(reported != null);
     logger.core.state.store(.stopped, .seq_cst);
     ring.release(io);
@@ -439,8 +440,8 @@ test "logger: a ring the drain left behind is rendered first, in order, once it 
     for (0..3) |seq| ring.scoped(.t).info(io, "r", .{ .task = 0, .seq = seq });
     logger.core.state.store(.stopped, .seq_cst);
     ring.scoped(.t).info(io, "r", .{ .task = 0, .seq = 3 });
-    try testing.expectEqual(@as(usize, 4), c.seen.items.len);
-    for (c.seen.items, 0..) |seen, seq| try testing.expectEqual(@as(u64, seq), seen.seq);
+    try expect.equal(@as(usize, 4), c.seen.items.len);
+    for (c.seen.items, 0..) |seen, seq| try expect.equal(@as(u64, seq), seen.seq);
     ring.release(io);
 }
 
@@ -457,20 +458,20 @@ test "logger: a record a stopped drain left in a ring is rendered by flush, and 
     a.scoped(.t).info(io, "r", .{ .task = 0, .seq = 0 });
     b.scoped(.t).info(io, "r", .{ .task = 1, .seq = 0 });
     logger.core.state.store(.stopped, .seq_cst);
-    try testing.expectEqual(@as(usize, 0), c.seen.items.len);
+    try expect.equal(@as(usize, 0), c.seen.items.len);
     // Every record written before flush is called is rendered when it returns.
     logger.flush(io);
-    try testing.expectEqual(@as(usize, 2), c.seen.items.len);
+    try expect.equal(@as(usize, 2), c.seen.items.len);
     a.release(io);
     // Shutdown renders everything written: a released producer's records, before deinit.
     logger.core.state.store(.running, .seq_cst);
     b.scoped(.t).info(io, "r", .{ .task = 1, .seq = 1 });
     logger.core.state.store(.stopped, .seq_cst);
     b.release(io);
-    try testing.expectEqual(@as(usize, 3), c.seen.items.len);
+    try expect.equal(@as(usize, 3), c.seen.items.len);
     // What the owner rendered at its release was handed on.
-    try testing.expectEqual(@as(usize, 3), c.flushed);
-    try testing.expectEqual(@as(u64, 1), c.seen.items[2].seq);
+    try expect.equal(@as(usize, 3), c.flushed);
+    try expect.equal(@as(u64, 1), c.seen.items[2].seq);
 }
 
 test "logger: a call after the drain stopped renders what the shared queue still holds first" {
@@ -484,8 +485,8 @@ test "logger: a call after the drain stopped renders what the shared queue still
     logger.scoped(.t).info(io, "r", .{ .task = 0, .seq = 0 });
     logger.core.state.store(.stopped, .seq_cst);
     logger.scoped(.t).info(io, "r", .{ .task = 0, .seq = 1 });
-    try testing.expectEqual(@as(usize, 2), c.seen.items.len);
-    for (c.seen.items, 0..) |seen, seq| try testing.expectEqual(@as(u64, seq), seen.seq);
+    try expect.equal(@as(usize, 2), c.seen.items.len);
+    for (c.seen.items, 0..) |seen, seq| try expect.equal(@as(u64, seq), seen.seq);
 }
 
 test "logger: a turn that renders only the record of drops still hands it on" {
@@ -511,8 +512,8 @@ test "logger: a turn that renders only the record of drops still hands it on" {
         flushed = c.flushed;
         if (seen == 1 and flushed == 1) break;
     }
-    try testing.expectEqual(@as(usize, 1), seen);
-    try testing.expectEqual(@as(usize, 1), flushed);
+    try expect.equal(@as(usize, 1), seen);
+    try expect.equal(@as(usize, 1), flushed);
 }
 
 fn stress(logger: *Logger, io: Io, t: usize, own: bool) void {
@@ -542,9 +543,9 @@ test "logger: under threads, every record once and in each task's order, the dra
         try group.await(io);
         var next: [6]u64 = @splat(0);
         for (c.seen.items) |seen| {
-            try testing.expectEqual(next[seen.task], seen.seq);
+            try expect.equal(next[seen.task], seen.seq);
             next[seen.task] += 1;
         }
-        for (next) |n| try testing.expectEqual(@as(u64, 300), n);
+        for (next) |n| try expect.equal(@as(u64, 300), n);
     }
 }

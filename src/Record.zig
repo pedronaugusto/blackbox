@@ -3,6 +3,7 @@
 //! span's record) and the encoded fields.
 const Record = @This();
 const std = @import("std");
+const expect = @import("shakedown").expect;
 const almanac = @import("almanac");
 const Site = @import("Site.zig");
 const Level = @import("level.zig").Level;
@@ -105,10 +106,10 @@ test "a header round trips" {
     writeHeader(bytes[0..header_bytes], .{ .site = site, .at = .fromRaw(5), .span = try ids.SpanId.fromRaw(7) }, header_bytes + put.used, put.count);
     const r = read(&bytes);
     try std.testing.expect(r.site == site);
-    try std.testing.expectEqual(Level.warn, r.level);
-    try std.testing.expectEqual(@as(?ids.TraceId, null), r.trace);
-    try std.testing.expectEqual(@as(u64, 7), r.span.?.raw());
+    try expect.equal(Level.warn, r.level);
+    try expect.equal(@as(?ids.TraceId, null), r.trace);
+    try expect.equal(@as(u64, 7), r.span.?.raw());
     try std.testing.expectEqualStrings("slow", r.message());
     var it = r.fields();
-    try std.testing.expectEqual(@as(u64, 12), it.next().?.value.uint);
+    try expect.equal(@as(u64, 12), it.next().?.value.uint);
 }

@@ -2,6 +2,7 @@
 //! hold, and its file opened again by its path after a rotation.
 const std = @import("std");
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 const blackbox = @import("blackbox");
 const JsonlSink = @import("blackbox_jsonl").JsonlSink;
 const strand = @import("strand");
@@ -88,8 +89,8 @@ test "jsonl: spans' ids in hex, and floats JSON has no number for as strings" {
     try testing.expectEqualStrings("NaN", o.get("nan").?.string);
     try testing.expectEqualStrings("Infinity", o.get("up").?.string);
     try testing.expectEqualStrings("-Infinity", o.get("down").?.string);
-    try testing.expectEqual(@as(usize, 32), o.get("trace").?.string.len);
-    try testing.expectEqual(@as(usize, 16), o.get("span").?.string.len);
+    try expect.equal(@as(usize, 32), o.get("trace").?.string.len);
+    try expect.equal(@as(usize, 16), o.get("span").?.string.len);
 }
 
 test "jsonl: a text the record's limit cut ends in … inside its string" {
@@ -101,15 +102,15 @@ test "jsonl: a text the record's limit cut ends in … inside its string" {
     defer logger.deinit(io);
     const long: [2000]u8 = @splat('"');
     logger.scoped(.t).info(io, "long", .{ .body = @as([]const u8, &long) });
-    try testing.expectEqual(@as(u64, 1), logger.status().cut.raw());
+    try expect.equal(@as(u64, 1), logger.status().cut.raw());
     const line = out.written();
-    try testing.expectEqual(@as(usize, 1), std.mem.count(u8, line, "\n"));
+    try expect.equal(@as(usize, 1), std.mem.count(u8, line, "\n"));
     const parsed = try strand.json.parseStdValue(testing.allocator, line[0 .. line.len - 1], .{}, .{});
     defer parsed.deinit();
     const body = parsed.value.object.get("body").?.string;
     try testing.expect(std.mem.endsWith(u8, body, "\"…"));
     try testing.expect(body.len > 100 and body.len < 1024);
-    for (body[0 .. body.len - "…".len]) |b| try testing.expectEqual(@as(u8, '"'), b);
+    for (body[0 .. body.len - "…".len]) |b| try expect.equal(@as(u8, '"'), b);
 }
 
 fn readBack(_: void, case: *shakedown.Case) !void {
@@ -130,14 +131,14 @@ fn readBack(_: void, case: *shakedown.Case) !void {
     logger.scoped(.fuzz).info(io, "read back", .{ .bytes = @as([]const u8, bytes), .words = @as([]const u8, words), .n = n, .u = u, .f = f });
     const line = out.written();
     // One line, whatever the bytes.
-    try testing.expectEqual(@as(u8, '\n'), line[line.len - 1]);
+    try expect.equal(@as(u8, '\n'), line[line.len - 1]);
     for (line[0 .. line.len - 1]) |b| try testing.expect(b >= 0x20);
     const parsed = try strand.json.parseStdValue(gpa, line[0 .. line.len - 1], .{}, .{});
     defer parsed.deinit();
     const o = parsed.value.object;
     try testing.expectEqualStrings("read back", o.get("msg").?.string);
-    try testing.expectEqual(n, o.get("n").?.integer);
-    try testing.expectEqual(u, try unsigned(o.get("u").?));
+    try expect.equal(n, o.get("n").?.integer);
+    try expect.equal(u, try unsigned(o.get("u").?));
     try expectFloat(f, o.get("f").?);
     const cut = logger.status().cut.raw() != 0;
     inline for (.{ .{ "bytes", bytes }, .{ "words", words } }) |pair| {
@@ -166,7 +167,7 @@ fn expectFloat(f: f64, v: std.json.Value) !void {
         .number_string => |digits| try std.fmt.parseFloat(f64, digits),
         else => return error.TestUnexpectedResult,
     };
-    try testing.expectEqual(f, got);
+    try expect.equal(f, got);
 }
 
 test "jsonl: whatever bytes the fields hold, one line strand reads back, numbers and texts as written" {
@@ -196,7 +197,7 @@ test "jsonl: a file appended to, opened again by its path after a rotation, and 
     {
         const now = try tmp.dir.readFileAlloc(io, "logs/app.jsonl", gpa, .limited(4096));
         defer gpa.free(now);
-        try testing.expectEqual(@as(usize, 2), std.mem.count(u8, now, "\n"));
+        try expect.equal(@as(usize, 2), std.mem.count(u8, now, "\n"));
     }
     // Rotated: renamed aside, then the program told.
     try tmp.dir.rename("logs/app.jsonl", tmp.dir, "app.jsonl.1", io);
@@ -208,23 +209,23 @@ test "jsonl: a file appended to, opened again by its path after a rotation, and 
     sink.reopen();
     log.info(io, "lost", .{});
     log.info(io, "lost again", .{});
-    try testing.expectEqual(error.FileNotFound, sink.openFailure().?);
-    try testing.expectEqual(@as(u64, 2), logger.sinkStatus(0).failures.raw());
+    try expect.equal(error.FileNotFound, sink.openFailure().?);
+    try expect.equal(@as(u64, 2), logger.sinkStatus(0).failures.raw());
     // Each record tries again, and once the directory is back the file opens.
     try tmp.dir.createDir(io, "logs", .default_dir);
     log.info(io, "three", .{});
-    try testing.expectEqual(@as(?JsonlSink.OpenError, null), sink.openFailure());
+    try expect.equal(@as(?JsonlSink.OpenError, null), sink.openFailure());
     try sink.close(io);
 
     const first = try tmp.dir.readFileAlloc(io, "app.jsonl.1", gpa, .limited(4096));
     defer gpa.free(first);
     try testing.expect(std.mem.startsWith(u8, first, "{\"before\":true}\n{\"time\":"));
-    try testing.expectEqual(@as(usize, 2), std.mem.count(u8, first, "\n"));
+    try expect.equal(@as(usize, 2), std.mem.count(u8, first, "\n"));
     try testing.expect(std.mem.find(u8, first, "\"msg\":\"one\"") != null);
     for ([_][2][]const u8{ .{ "app.jsonl.2", "two" }, .{ "logs/app.jsonl", "three" } }) |file| {
         const text = try tmp.dir.readFileAlloc(io, file[0], gpa, .limited(4096));
         defer gpa.free(text);
-        try testing.expectEqual(@as(usize, 1), std.mem.count(u8, text, "\n"));
+        try expect.equal(@as(usize, 1), std.mem.count(u8, text, "\n"));
         const parsed = try strand.json.parseStdValue(gpa, text[0 .. text.len - 1], .{}, .{});
         defer parsed.deinit();
         try testing.expectEqualStrings(file[1], parsed.value.object.get("msg").?.string);

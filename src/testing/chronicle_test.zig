@@ -3,6 +3,7 @@
 //! and counted.
 const std = @import("std");
 const testing = std.testing;
+const expect = @import("shakedown").expect;
 const blackbox = @import("blackbox");
 const sink_module = @import("blackbox_chronicle");
 const ChronicleSink = sink_module.ChronicleSink;
@@ -49,13 +50,13 @@ test "chronicle: a turn of the drain is one batch, each record the JSON Lines si
         log.info(io, "ran", .{ .n = n });
         io.sleep(.fromMilliseconds(2), .awake) catch {};
     }
-    try testing.expectEqual(@as(u64, 0), (try journal.lastSeq(io)).raw());
+    try expect.equal(@as(u64, 0), (try journal.lastSeq(io)).raw());
     logger.flush(io);
     logger.core.state.store(.stopped, .seq_cst);
 
     const batch = try records(journal);
     defer batch.deinit();
-    try testing.expectEqual(@as(usize, 5), batch.records().len);
+    try expect.equal(@as(usize, 5), batch.records().len);
     var last: i64 = 0;
     for (batch.records(), 0..) |r, n| {
         // Each record at its own time, and its event the object alone, with no line break.
@@ -71,7 +72,7 @@ test "chronicle: a turn of the drain is one batch, each record the JSON Lines si
         const o = parsed.value.object;
         try testing.expectEqualStrings("ran", o.get("msg").?.string);
         try testing.expectEqualStrings("jobs", o.get("scope").?.string);
-        try testing.expectEqual(@as(i64, @intCast(n)), o.get("n").?.integer);
+        try expect.equal(@as(i64, @intCast(n)), o.get("n").?.integer);
         try testing.expect(r.at.raw() > 1_700_000_000_000);
     }
     // Read back from the disk, beside the writer: the same five records, whole lines.
@@ -79,7 +80,7 @@ test "chronicle: a turn of the drain is one batch, each record the JSON Lines si
     defer reader.deinit(io);
     const from_disk = try records(reader);
     defer from_disk.deinit();
-    try testing.expectEqual(@as(usize, 5), from_disk.records().len);
+    try expect.equal(@as(usize, 5), from_disk.records().len);
     for (batch.records(), from_disk.records()) |a, b| try testing.expectEqualStrings(a.event.bytes, b.event.bytes);
 }
 
@@ -96,7 +97,7 @@ test "chronicle: delivered at the call, each record is appended before the call 
     defer logger.deinit(io);
     for (1..4) |n| {
         logger.scoped(.app).warn(io, "step", .{ .n = n });
-        try testing.expectEqual(@as(u64, n), (try journal.lastSeq(io)).raw());
+        try expect.equal(@as(u64, n), (try journal.lastSeq(io)).raw());
     }
 }
 
@@ -119,7 +120,7 @@ test "chronicle: past batch_bytes, a batch is appended before the turn ends" {
     logger.core.state.store(.stopped, .seq_cst);
     const batch = try records(journal);
     defer batch.deinit();
-    try testing.expectEqual(@as(usize, 4), batch.records().len);
+    try expect.equal(@as(usize, 4), batch.records().len);
     // Each record went past the bound alone, so each was its own append.
     for (batch.records()) |r| try testing.expect(std.mem.find(u8, r.bytes, "\"bf\"") == null);
 }
@@ -144,14 +145,14 @@ test "chronicle: batch_bytes counts the events' own bytes, their line breaks lef
     defer sink.deinit();
     try sink.sink.write(io, &record);
     try sink.sink.write(io, &record);
-    try testing.expectEqual(@as(u64, 0), (try journal.lastSeq(io)).raw());
+    try expect.equal(@as(u64, 0), (try journal.lastSeq(io)).raw());
     try sink.sink.write(io, &record);
-    try testing.expectEqual(@as(u64, 3), (try journal.lastSeq(io)).raw());
+    try expect.equal(@as(u64, 3), (try journal.lastSeq(io)).raw());
     const batch = try records(journal);
     defer batch.deinit();
     for (batch.records()) |r| {
         try testing.expect(std.mem.find(u8, r.bytes, "\"bf\":1,\"bl\":3") != null);
-        try testing.expectEqual(event, r.event.bytes.len);
+        try expect.equal(event, r.event.bytes.len);
     }
 }
 
@@ -173,9 +174,9 @@ test "chronicle: a journal that refuses appends loses the batch, counted, its ca
     defer logger.deinit(io);
     logger.scoped(.app).err(io, "refused", .{});
     logger.scoped(.app).err(io, "refused again", .{});
-    try testing.expectEqual(@as(u64, 2), sink.lostRecords().raw());
+    try expect.equal(@as(u64, 2), sink.lostRecords().raw());
     try testing.expect(sink.appendFailure() != null);
-    try testing.expectEqual(@as(u64, 2), logger.sinkStatus(0).failures.raw());
+    try expect.equal(@as(u64, 2), logger.sinkStatus(0).failures.raw());
 }
 
 test "chronicle: a record's time in whole milliseconds, rounded down, and a failure forgotten once an append succeeds" {
@@ -195,7 +196,7 @@ test "chronicle: a record's time in whole milliseconds, rounded down, and a fail
     blackbox.Record.writeHeader(&bytes, .{ .site = blackbox.Site.of(.info, .t, "at"), .at = .fromRaw(1_700_000_000_123_999_999) }, blackbox.Record.header_bytes, 0);
     const record = blackbox.Record.read(&bytes);
     try sink.sink.write(io, &record);
-    try testing.expectError(error.WriteFailed, sink.sink.flush(io));
+    try expect.failure(error.WriteFailed, sink.sink.flush(io));
     try testing.expect(sink.appendFailure() != null);
     // The same sink on a journal that takes appends.
     var other: Workspace = .{};
@@ -206,8 +207,8 @@ test "chronicle: a record's time in whole milliseconds, rounded down, and a fail
     sink.journal = journal;
     try sink.sink.write(io, &record);
     try sink.sink.flush(io);
-    try testing.expectEqual(@as(?Journal.AppendError, null), sink.appendFailure());
+    try expect.equal(@as(?Journal.AppendError, null), sink.appendFailure());
     const batch = try records(journal);
     defer batch.deinit();
-    try testing.expectEqual(@as(i64, 1_700_000_000_123), batch.records()[0].at.raw());
+    try expect.equal(@as(i64, 1_700_000_000_123), batch.records()[0].at.raw());
 }

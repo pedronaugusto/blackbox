@@ -1,5 +1,6 @@
 //! Levels: `std.log`'s four and `trace` below them.
 const std = @import("std");
+const expect = @import("shakedown").expect;
 
 /// How much a record matters, lowest first.
 pub const Level = enum(u8) {
@@ -45,5 +46,5 @@ test "levels order trace below err" {
     try std.testing.expect(Level.err.passes(.warn));
     try std.testing.expect(!Level.trace.passes(.debug));
     try std.testing.expect(Level.info.passes(.info));
-    try std.testing.expectEqual(Level.err, Level.fromStd(.err));
+    try expect.equal(Level.err, Level.fromStd(.err));
 }
