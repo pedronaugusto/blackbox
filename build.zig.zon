@@ -22,8 +22,8 @@
         // The chronicle sink's journal, for blackbox_chronicle: compiled only into a program that
         // imports it.
         .chronicle = .{
-            .url = "git+https://github.com/pedronaugusto/chronicle#b0e159f0f4069fc8667fb0f43c7a9615f4593cec",
-            .hash = "chronicle-0.10.0-cnph1P8yEgA0S062IeVaP2RUVbhdr6IazIpjsvbfMxGZ",
+            .url = "git+https://github.com/pedronaugusto/chronicle?ref=v0.11.0#78d54c59b9622beda47b3a4cf2a7e279d080b7b6",
+            .hash = "chronicle-0.11.0-cnph1HMzEgA7UGYwrqiJ9kWosyqvyUIixkaaQKe7EvbC",
             .lazy = true,
         },
     },
@@ -33,8 +33,8 @@
             .hash = "shakedown-0.8.0-BR8U402uHQCxCM_tR_VVDF3Ub8vARHbSZtM_MGNyRZG4",
         },
         .preflight = .{
-            .url = "git+https://github.com/pedronaugusto/preflight#ba1043e897361675c8c4af20c4ac2c53ec2f5689",
-            .hash = "preflight-0.20.0-LX1ZwlvWNQCLLbkoJXSmnwnUX-Bje1lKbCRRHNg0OMPJ",
+            .url = "git+https://github.com/pedronaugusto/preflight?ref=v0.20.1#08311e4807f475150ccae20bfb3a843fdec4ad52",
+            .hash = "preflight-0.20.1-LX1Zwuf2NQAaqZEgXov7w-1QPMK8heO00_hWIYrfiqnl",
         },
     },
 }
