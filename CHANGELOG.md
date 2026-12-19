@@ -5,6 +5,8 @@ All notable changes to blackbox are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-19
+
 ### Added
 
 - Structured records: levels, scopes with compile-time floors and a run-time level, typed fields
