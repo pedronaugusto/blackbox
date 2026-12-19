@@ -26,7 +26,7 @@ test "jsonl: a record as one JSON line in slog's shape" {
     try testing.expect(std.mem.startsWith(u8, line, "{\"time\":\""));
     try testing.expectEqualStrings("\"level\":\"INFO\",\"scope\":\"http\",\"msg\":\"answered\",\"status\":200,\"path\":\"/a \\\"b\\\"\\n\",\"ok\":true,\"nothing\":null,\"ratio\":0.5,\"neg\":-3}\n", afterTime(line));
     // The time is RFC 3339's, as the text sink writes it.
-    const parsed = try strand.json.parseStdValue(testing.allocator, line[0 .. line.len - 1], .{});
+    const parsed = try strand.json.parseStdValue(testing.allocator, line[0 .. line.len - 1], .{}, .{});
     defer parsed.deinit();
     const time = parsed.value.object.get("time").?.string;
     try testing.expect(time.len >= 20 and time[10] == 'T' and time[time.len - 1] == 'Z');
@@ -81,7 +81,7 @@ test "jsonl: spans' ids in hex, and floats JSON has no number for as strings" {
     var span = log.span(io, .info, "query", .{});
     span.info(io, "odd", .{ .nan = std.math.nan(f64), .up = std.math.inf(f64), .down = -std.math.inf(f64) });
     span.end(io);
-    const parsed = try strand.json.parseStdValue(testing.allocator, std.mem.sliceTo(out.written(), '\n'), .{});
+    const parsed = try strand.json.parseStdValue(testing.allocator, std.mem.sliceTo(out.written(), '\n'), .{}, .{});
     defer parsed.deinit();
     const o = parsed.value.object;
     try testing.expectEqualStrings("INFO", o.get("level").?.string);
@@ -104,7 +104,7 @@ test "jsonl: a text the record's limit cut ends in … inside its string" {
     try testing.expectEqual(@as(u64, 1), logger.status().cut.raw());
     const line = out.written();
     try testing.expectEqual(@as(usize, 1), std.mem.count(u8, line, "\n"));
-    const parsed = try strand.json.parseStdValue(testing.allocator, line[0 .. line.len - 1], .{});
+    const parsed = try strand.json.parseStdValue(testing.allocator, line[0 .. line.len - 1], .{}, .{});
     defer parsed.deinit();
     const body = parsed.value.object.get("body").?.string;
     try testing.expect(std.mem.endsWith(u8, body, "\"…"));
@@ -132,7 +132,7 @@ fn readBack(_: void, case: *shakedown.Case) !void {
     // One line, whatever the bytes.
     try testing.expectEqual(@as(u8, '\n'), line[line.len - 1]);
     for (line[0 .. line.len - 1]) |b| try testing.expect(b >= 0x20);
-    const parsed = try strand.json.parseStdValue(gpa, line[0 .. line.len - 1], .{});
+    const parsed = try strand.json.parseStdValue(gpa, line[0 .. line.len - 1], .{}, .{});
     defer parsed.deinit();
     const o = parsed.value.object;
     try testing.expectEqualStrings("read back", o.get("msg").?.string);
@@ -225,7 +225,7 @@ test "jsonl: a file appended to, opened again by its path after a rotation, and 
         const text = try tmp.dir.readFileAlloc(io, file[0], gpa, .limited(4096));
         defer gpa.free(text);
         try testing.expectEqual(@as(usize, 1), std.mem.count(u8, text, "\n"));
-        const parsed = try strand.json.parseStdValue(gpa, text[0 .. text.len - 1], .{});
+        const parsed = try strand.json.parseStdValue(gpa, text[0 .. text.len - 1], .{}, .{});
         defer parsed.deinit();
         try testing.expectEqualStrings(file[1], parsed.value.object.get("msg").?.string);
     }
