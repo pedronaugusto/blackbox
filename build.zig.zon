@@ -15,26 +15,26 @@
         },
         // JSON for blackbox_jsonl, the JSON Lines sink: compiled only into a program that imports it.
         .strand = .{
-            .url = "git+https://github.com/pedronaugusto/strand#efd9337204fd0ddc5bed23c01faeca6c14400a21",
-            .hash = "strand-0.15.0-8LNWVj4zJwCpnH3f8ak9OTX9JnATstrlw7SKiknxhfQ1",
+            .url = "git+https://github.com/pedronaugusto/strand?ref=v0.16.0#365a9ad7fcb81ef904dc4be2d8e84e3b69bc6766",
+            .hash = "strand-0.16.0-8LNWVkFxJwAp0syZC7LcgCimDTBisxYJ5K2rTmOe0WQp",
             .lazy = true,
         },
         // The chronicle sink's journal, for blackbox_chronicle: compiled only into a program that
         // imports it.
         .chronicle = .{
-            .url = "git+https://github.com/pedronaugusto/chronicle#20a1d7c6affcbb5e278c52e1a91967b2d9c9cbea",
-            .hash = "chronicle-0.10.0-cnph1FhDEgAjqX9QDamMc0uPaLQ0i-9hr1rWPZT1XxLA",
+            .url = "git+https://github.com/pedronaugusto/chronicle#b0e159f0f4069fc8667fb0f43c7a9615f4593cec",
+            .hash = "chronicle-0.10.0-cnph1P8yEgA0S062IeVaP2RUVbhdr6IazIpjsvbfMxGZ",
             .lazy = true,
         },
     },
     .dev_dependencies = .{
         .shakedown = .{
-            .url = "git+https://github.com/pedronaugusto/shakedown#5d278e3ebc36e63bce8042f5a5ae251bdd2fec11",
-            .hash = "shakedown-0.8.0-BR8U40gSHQDdBB4ICK-qnoQ_icweKfeUSnOi8NnzRueh",
+            .url = "git+https://github.com/pedronaugusto/shakedown?ref=v0.8.0#b92eb37a348af71e193068369c13ad9ff45f7d5f",
+            .hash = "shakedown-0.8.0-BR8U402uHQCxCM_tR_VVDF3Ub8vARHbSZtM_MGNyRZG4",
         },
         .preflight = .{
-            .url = "git+https://github.com/pedronaugusto/preflight#5c92696b4502200896531a098465ac54beb31015",
-            .hash = "preflight-0.20.0-LX1Zwm7HMQCgHrYWdsazmkLfbH-6BHAZQqvsE7y318DF",
+            .url = "git+https://github.com/pedronaugusto/preflight#ba1043e897361675c8c4af20c4ac2c53ec2f5689",
+            .hash = "preflight-0.20.0-LX1ZwlvWNQCLLbkoJXSmnwnUX-Bje1lKbCRRHNg0OMPJ",
         },
     },
 }
