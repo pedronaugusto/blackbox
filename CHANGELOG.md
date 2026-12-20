@@ -5,6 +5,11 @@ All notable changes to blackbox are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Development on preflight 0.23.1, the workflow generated for it; `site` in ci/preflight.json says what the package is in a release's `site.json`.
+- `build` adds the sink modules `blackbox_jsonl` and `blackbox_chronicle` with their options written in each call (roots `src/jsonl.zig` and `src/chronicle.zig`), where a function built them, so preflight's release check reads what a release exports from `build.zig`'s text. The modules are the same.
+
 ## [0.1.0] - 2026-12-19
 
 ### Added

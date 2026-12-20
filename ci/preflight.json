@@ -1,4 +1,5 @@
 {
+  "site": {"description": "Structured logging for Zig: levels, scopes, fields and spans, lock-free producers, text, JSON lines and chronicle sinks", "category": "logging", "license": "MIT"},
   "sources": [
     "src"
   ],

@@ -10,8 +10,10 @@ pub fn build(b: *std.Build) void {
     const optimize = b.standardOptimizeOption(.{});
     const module = blackboxModule(b, b, target, optimize);
     // The chronicle sink writes each record as the JSON Lines sink does.
-    const jsonl = b.addModule("blackbox_jsonl", sinkOptions(b, target, optimize, "src/jsonl.zig", module, null));
-    const chronicle_sink = b.addModule("blackbox_chronicle", sinkOptions(b, target, optimize, "src/chronicle.zig", module, jsonl));
+    // Each sink's options are written out in its call: preflight reads what a release exports
+    // from this call's text (its release surface check).
+    const jsonl = b.addModule("blackbox_jsonl", .{ .root_source_file = b.path("src/jsonl.zig"), .target = target, .optimize = optimize, .imports = sinkImports(b, target, optimize, module, null) });
+    const chronicle_sink = b.addModule("blackbox_chronicle", .{ .root_source_file = b.path("src/chronicle.zig"), .target = target, .optimize = optimize, .imports = sinkImports(b, target, optimize, module, jsonl) });
     // A lazy dependency not fetched yet adds no import: the build fetches it and configures again.
     if (b.dependencyLazy("strand", .{ .target = target, .optimize = optimize })) |strand| {
         jsonl.addImport("strand", strand.module("strand"));
@@ -21,16 +23,16 @@ pub fn build(b: *std.Build) void {
     } else |err| std.log.debug("chronicle not fetched yet ({t}): the build fetches it and configures again", .{err});
 }
 
-/// A sink module's source and the imports it has before its lazy dependency's: blackbox, aegis,
-/// almanac, and the JSON Lines sink for the chronicle sink.
-fn sinkOptions(p: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, root: []const u8, blackbox: *std.Build.Module, jsonl: ?*std.Build.Module) std.Build.Module.CreateOptions {
+/// A sink module's imports before its lazy dependency's: blackbox, aegis, almanac, and the JSON
+/// Lines sink for the chronicle sink.
+fn sinkImports(p: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, blackbox: *std.Build.Module, jsonl: ?*std.Build.Module) []const std.Build.Module.Import {
     const base = [_]std.Build.Module.Import{
         .{ .name = "blackbox", .module = blackbox },
         .{ .name = "aegis", .module = p.dependency("aegis", .{ .target = target, .optimize = optimize }).module("aegis") },
         .{ .name = "almanac", .module = p.dependency("almanac", .{ .target = target, .optimize = optimize }).module("almanac") },
     };
     const imports = if (jsonl) |j| p.allocator.dupe(std.Build.Module.Import, &(base ++ [_]std.Build.Module.Import{.{ .name = "blackbox_jsonl", .module = j }})) else p.allocator.dupe(std.Build.Module.Import, &base);
-    return .{ .root_source_file = p.path(root), .target = target, .optimize = optimize, .imports = imports catch @panic("OOM") };
+    return imports catch @panic("OOM");
 }
 
 fn blackboxModule(b: *std.Build, p: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize) *std.Build.Module {
