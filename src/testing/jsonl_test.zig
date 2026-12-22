@@ -189,6 +189,7 @@ test "jsonl: a file appended to, opened again by its path after a rotation, and 
     }
     var buffer: [256]u8 = undefined;
     var sink: JsonlSink = try .open(io, tmp.dir, "logs/app.jsonl", &buffer, .{});
+    defer sink.deinit(io);
     var logger: blackbox.Logger = try .init(gpa, &.{&sink.sink}, .{});
     defer logger.deinit(io);
     const log = logger.scoped(.app);
@@ -215,7 +216,7 @@ test "jsonl: a file appended to, opened again by its path after a rotation, and 
     try tmp.dir.createDir(io, "logs", .default_dir);
     log.info(io, "three", .{});
     try expect.equal(@as(?JsonlSink.OpenError, null), sink.openFailure());
-    try sink.close(io);
+    try sink.flush(io);
 
     const first = try tmp.dir.readFileAlloc(io, "app.jsonl.1", gpa, .limited(4096));
     defer gpa.free(first);
@@ -230,4 +231,112 @@ test "jsonl: a file appended to, opened again by its path after a rotation, and 
         defer parsed.deinit();
         try testing.expectEqualStrings(file[1], parsed.value.object.get("msg").?.string);
     }
+}
+
+/// How many lines the file at `path` holds.
+fn linesOf(dir: std.Io.Dir, path: []const u8) !usize {
+    const text = try dir.readFileAlloc(testing.io, path, testing.allocator, .limited(4096));
+    defer testing.allocator.free(text);
+    return std.mem.count(u8, text, "\n");
+}
+
+test "jsonl: flush hands the file what the sink holds, and deinit writes what is left and closes" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var bytes: [blackbox.Record.header_bytes]u8 = undefined;
+    blackbox.Record.writeHeader(&bytes, .{ .site = blackbox.Site.of(.info, .t, "held"), .at = .fromRaw(0) }, blackbox.Record.header_bytes, 0);
+    const record = blackbox.Record.read(&bytes);
+    var buffer: [1024]u8 = undefined;
+    var sink: JsonlSink = try .open(io, tmp.dir, "app.jsonl", &buffer, .{});
+    defer sink.deinit(io);
+    // Past the logger, which would flush: the record waits in the sink's buffer.
+    try sink.sink.write(io, &record);
+    try expect.equal(@as(usize, 0), try linesOf(tmp.dir, "app.jsonl"));
+    try sink.flush(io);
+    try expect.equal(@as(usize, 1), try linesOf(tmp.dir, "app.jsonl"));
+    try sink.sink.write(io, &record);
+    sink.deinit(io);
+    try expect.equal(@as(usize, 2), try linesOf(tmp.dir, "app.jsonl"));
+    try testing.expect(sink.output.file.state == .closed);
+}
+
+test "jsonl: flush returns the writer's error, and deinit over a writer only flushes it" {
+    const io = testing.io;
+    var bytes: [blackbox.Record.header_bytes]u8 = undefined;
+    blackbox.Record.writeHeader(&bytes, .{ .site = blackbox.Site.of(.info, .t, "held"), .at = .fromRaw(0) }, blackbox.Record.header_bytes, 0);
+    const record = blackbox.Record.read(&bytes);
+    var buffer: [1024]u8 = undefined;
+    // Room for the record, and nowhere to hand it on to.
+    var full: std.Io.Writer = .failing;
+    full.buffer = &buffer;
+    var stuck: JsonlSink = .init(&full, .{});
+    try stuck.sink.write(io, &record);
+    try expect.failure(error.WriteFailed, stuck.flush(io));
+    stuck.deinit(io);
+
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const file = try tmp.dir.createFile(io, "kept.jsonl", .{});
+    defer file.close(io);
+    var held: [1024]u8 = undefined;
+    var w = file.writer(io, &held);
+    var sink: JsonlSink = .init(&w.interface, .{});
+    try sink.sink.write(io, &record);
+    try expect.equal(@as(usize, 0), try linesOf(tmp.dir, "kept.jsonl"));
+    sink.deinit(io);
+    try expect.equal(@as(usize, 1), try linesOf(tmp.dir, "kept.jsonl"));
+    // The writer is its caller's, and its file still open.
+    try w.interface.writeAll("{}\n");
+    try w.interface.flush();
+    try expect.equal(@as(usize, 2), try linesOf(tmp.dir, "kept.jsonl"));
+}
+
+test "jsonl: a write after deinit's close fails and creates no file" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buffer: [1024]u8 = undefined;
+    var sink: JsonlSink = try .open(io, tmp.dir, "app.jsonl", &buffer, .{});
+    defer sink.deinit(io);
+    var logger: blackbox.Logger = try .init(testing.allocator, &.{&sink.sink}, .{});
+    defer logger.deinit(io);
+    const log = logger.scoped(.app);
+    log.info(io, "one", .{});
+    try expect.equal(@as(u64, 0), logger.sinkStatus(0).failures.raw());
+    sink.deinit(io);
+    try tmp.dir.deleteFile(io, "app.jsonl");
+    // Neither a late record nor one after `reopen` opens the file again, and each is counted.
+    log.info(io, "late", .{});
+    sink.reopen();
+    log.info(io, "later", .{});
+    try expect.equal(@as(u64, 2), logger.sinkStatus(0).failures.raw());
+    try expect.failure(error.FileNotFound, tmp.dir.access(io, "app.jsonl", .{}));
+    // Closed is not a failed open, and holds nothing to flush.
+    try expect.equal(@as(?JsonlSink.OpenError, null), sink.openFailure());
+    try sink.flush(io);
+}
+
+test "jsonl: a sink closed after its open failed stays closed" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDir(io, "logs", .default_dir);
+    var buffer: [1024]u8 = undefined;
+    var sink: JsonlSink = try .open(io, tmp.dir, "logs/app.jsonl", &buffer, .{});
+    defer sink.deinit(io);
+    var logger: blackbox.Logger = try .init(testing.allocator, &.{&sink.sink}, .{});
+    defer logger.deinit(io);
+    try tmp.dir.rename("logs/app.jsonl", tmp.dir, "app.jsonl.1", io);
+    try tmp.dir.deleteTree(io, "logs");
+    sink.reopen();
+    logger.scoped(.app).info(io, "lost", .{});
+    try expect.equal(error.FileNotFound, sink.openFailure().?);
+    sink.deinit(io);
+    try expect.equal(@as(?JsonlSink.OpenError, null), sink.openFailure());
+    // The directory is back, where a sink still open would make the file.
+    try tmp.dir.createDir(io, "logs", .default_dir);
+    logger.scoped(.app).info(io, "late", .{});
+    try expect.equal(@as(u64, 2), logger.sinkStatus(0).failures.raw());
+    try expect.failure(error.FileNotFound, tmp.dir.access(io, "logs/app.jsonl", .{}));
 }

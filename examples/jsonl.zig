@@ -15,6 +15,8 @@ pub fn main(init: std.process.Init) !void {
     // --- README:jsonl ---
     var buffer: [4096]u8 = undefined;
     var json: blackbox_jsonl.JsonlSink = try .open(io, logs, "app.jsonl", &buffer, .{});
+    // Declared before the logger, so it closes the file after the logger's last record.
+    defer json.deinit(io);
     var logger: blackbox.Logger = try .init(gpa, &.{&json.sink}, .{});
     defer logger.deinit(io);
 
@@ -25,7 +27,9 @@ pub fn main(init: std.process.Init) !void {
     // After logrotate renamed the file: the next record opens app.jsonl again.
     json.reopen();
     log.info(io, "rotated", .{});
-    try json.close(io);
+
+    // A write the file refuses is an error here; `deinit` returns none.
+    try json.flush(io);
     // --- README:jsonl ---
 
     const text = try logs.readFileAlloc(io, "app.jsonl", gpa, .limited(1 << 20));

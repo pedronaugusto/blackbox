@@ -21,9 +21,11 @@ pub fn main(init: std.process.Init) !void {
 fn jsonl(comptime blackbox_jsonl: type, gpa: std.mem.Allocator, io: std.Io) !void {
     var discarding: std.Io.Writer.Discarding = .init(&.{});
     var sink: blackbox_jsonl.JsonlSink = .init(&discarding.writer, .{});
+    defer sink.deinit(io);
     var logger: blackbox.Logger = try .init(gpa, &.{&sink.sink}, .{});
     defer logger.deinit(io);
     logger.scoped(.consumer).info(io, "as JSON", .{ .n = 1 });
+    try sink.flush(io);
     if (discarding.fullCount() == 0) return error.NothingWritten;
 }
 
