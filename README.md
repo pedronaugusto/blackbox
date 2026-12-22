@@ -55,8 +55,9 @@ std.log.scoped(.lib).info("opened {s}", .{"settings.json"});
 ```
 <!-- END GENERATED -->
 
-Queued delivery: a drain task renders what the shared queue and each producer's ring hold, in
-time order with each ring's order kept:
+Queued delivery: `start` runs a drain on a task the logger owns, which renders what the shared
+queue and each producer's ring hold, in time order with each ring's order kept. `deinit` ends it
+once it has rendered what is queued:
 
 <!-- BEGIN GENERATED zig build docs -- queued -->
 ```zig
@@ -64,20 +65,21 @@ const blackbox = @import("blackbox");
 
 var text: blackbox.TextSink = .init(&out.writer, .{});
 var logger: blackbox.Logger = try .init(gpa, &.{&text.sink}, .{ .delivery = .{ .queued = .{} } });
+// Ends the drain, once it has rendered what is queued.
 defer logger.deinit(io);
-var drainer = try io.concurrent(blackbox.Logger.drain, .{ &logger, io });
+try logger.start(io);
 
 // A task's own ring: no lock between it and the drain.
 const producer = try logger.producer(io, gpa, .literal("64KiB"));
+defer producer.release(io);
 for (0..100) |i| producer.scoped(.worker).info(io, "step", .{ .i = i });
-producer.release(io);
-
-// Canceled, the drain renders what is queued and returns; later records render at the call.
-drainer.cancel(io) catch |err| switch (err) {
-    error.Canceled => logger.scoped(.worker).info(io, "drained", .{}),
-};
 ```
 <!-- END GENERATED -->
+
+`stop` ends the drain before `deinit`, to read what the sinks wrote or to flush one by hand; later
+records render at the call. Under `.sync`, `start` does nothing, so a program that picks delivery
+from its configuration calls it either way. A program that wants the drain on a task of its own runs
+`Logger.drain` there and ends it before `deinit`.
 
 ### JSON Lines
 
@@ -86,7 +88,9 @@ blackbox and compiled only for a program that imports the sink) writes each reco
 `time`, `level`, `scope`, `msg`, the fields as members, then `trace` and `span`. Whatever bytes a
 field holds, the line is JSON (bytes that are not UTF-8 become U+FFFD), and a text the record's limit
 cut ends in `…`. The sink writes to any `*std.Io.Writer`, or appends to a file it opens again on
-`reopen`, for logrotate's rename-and-signal convention:
+`reopen`, for logrotate's rename-and-signal convention. `flush` hands on what the sink holds and
+returns the write's error; `deinit` writes what is left as best it can and closes the file, and a
+record that comes after fails and is counted:
 
 <!-- BEGIN GENERATED zig build docs -- jsonl -->
 ```zig
@@ -95,6 +99,8 @@ const blackbox_jsonl = @import("blackbox_jsonl");
 
 var buffer: [4096]u8 = undefined;
 var json: blackbox_jsonl.JsonlSink = try .open(io, logs, "app.jsonl", &buffer, .{});
+// Declared before the logger, so it closes the file after the logger's last record.
+defer json.deinit(io);
 var logger: blackbox.Logger = try .init(gpa, &.{&json.sink}, .{});
 defer logger.deinit(io);
 
@@ -105,7 +111,9 @@ log.info(io, "answered", .{ .status = 200, .path = "/index.html" });
 // After logrotate renamed the file: the next record opens app.jsonl again.
 json.reopen();
 log.info(io, "rotated", .{});
-try json.close(io);
+
+// A write the file refuses is an error here; `deinit` returns none.
+try json.flush(io);
 ```
 <!-- END GENERATED -->
 
@@ -127,16 +135,12 @@ defer journal.deinit(io);
 var sink: blackbox_chronicle.ChronicleSink = .init(gpa, journal, .{});
 defer sink.deinit();
 var logger: blackbox.Logger = try .init(gpa, &.{&sink.sink}, .{ .delivery = .{ .queued = .{} } });
+// Ends the drain, once it has appended what is queued.
 defer logger.deinit(io);
-var drainer = try io.concurrent(blackbox.Logger.drain, .{ &logger, io });
+try logger.start(io);
 
 const log = logger.scoped(.jobs);
 for (0..10) |n| log.info(io, "ran", .{ .n = n });
-
-// Canceled, the drain appends what is queued and returns.
-drainer.cancel(io) catch |err| switch (err) {
-    error.Canceled => log.info(io, "stopped", .{}),
-};
 ```
 <!-- END GENERATED -->
 

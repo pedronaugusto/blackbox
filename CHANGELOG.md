@@ -5,6 +5,25 @@ All notable changes to blackbox are documented here. The format follows
 
 ## [Unreleased]
 
+### Breaking
+
+- `JsonlSink.close` is gone: `flush(io)` for the error, `deinit(io)` to close.
+- `JsonlSink.Appended.opened` and `.failure` are gone: `Appended.state`, which is `.open`, `.failed` with the error, or `.closed`.
+- `ChronicleSink.appendFailure` returns chronicle 0.13's wider `AppendError`.
+
+### Added
+
+- `Logger.start` runs the drain on a task the logger owns, and does nothing under `.sync`. `Logger.stop` ends that task once it has rendered what is queued. `Logger.drain` stays, for a program that runs it on a task of its own and ends it.
+- `JsonlSink.flush` hands what the sink holds to the file or the writer. `JsonlSink.deinit` writes what is left as best it can, then closes the file; a sink over a writer only flushes it.
+
+### Changed
+
+- `Logger.deinit` stops the drain the logger started, then frees.
+
+### Fixed
+
+- A record written to a `JsonlSink` after its file was closed fails and is counted, where it opened the file again and left it open.
+
 ## [0.1.1] - 2026-12-21
 
 ### Changed

@@ -41,9 +41,13 @@ monotonic clock, so a wall-clock step never makes it wrong or negative.
 ## Delivery
 
 `.sync` renders a record to each sink at the call, each sink behind its own lock through the call's
-`Io`. `.queued` copies the encoded record into a bounded queue and returns; `drain(io)`, run by the
-program with `io.concurrent`, renders queued records to the sinks.
+`Io`. `.queued` copies the encoded record into a bounded queue and returns; a drain renders queued
+records to the sinks.
 
+- **The drain's task** is the logger's own: `start` makes it, once the logger is where it stays, and
+  `stop` or `deinit` cancels and joins it, so no order of returns frees a logger under its drain. A
+  program that wants the task to itself runs `drain` with `io.concurrent` and ends it before `deinit`,
+  which asserts that it did. Under `.sync`, `start` does nothing.
 - **The shared queue** is a ring under a lock taken through the `Io`, with a condition the drain waits on
   when it is empty and a producer when it is full. A full queue blocks the caller (cancelable) or drops the
   record, by option; drops are counted and written as a record of their own when there is room, so a gap
@@ -63,6 +67,10 @@ A log call never fails: a sink's failure is counted in `status()` with its first
 to the other sinks, and the sink is tried again at the next record. A log call protects its write from
 cancellation, so a canceled task never leaves half a line; `drain` is canceled at its waits and renders
 what was queued before it returns.
+
+The JSON Lines sink's file is open, failed or closed, one state. A failed open is tried again at each
+record; `deinit` closes for good, so a record that comes late fails and is counted, and never opens a
+file nobody would close. `flush` is where a program reads a write's error.
 
 ## Modules
 
@@ -85,7 +93,8 @@ span ended twice is `aegis.assert.invariant` in every build. `blackbox.lint_rule
 
 Under shakedown's simulation, every schedule to a bound, and under real threads: every record is rendered
 exactly once per sink or counted as dropped, in each task's order, with the drain stopping anywhere, and
-none stranded or reordered when it stops beside a call. The encoder round trips every field kind and cuts
-texts to prefixes at any limit; whatever bytes a field holds, the text and JSON Lines sinks write one line,
-and strand reads the JSON back with numbers and texts as written. The chronicle sink appends a turn as one
-batch and counts a journal's refusal.
+none stranded or reordered when it stops beside a call or as it starts; freeing a logger renders what was
+queued first. The encoder round trips every field kind and cuts texts to prefixes at any limit; whatever
+bytes a field holds, the text and JSON Lines sinks write one line, and strand reads the JSON back with
+numbers and texts as written. The chronicle sink appends a turn as one batch and counts a journal's
+refusal.
