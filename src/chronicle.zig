@@ -113,7 +113,7 @@ pub const ChronicleSink = struct {
         self.entries.clearRetainingCapacity();
         self.entries.ensureTotalCapacity(self.gpa, self.pending.items.len) catch return self.lose(error.OutOfMemory);
         for (self.pending.items) |p| self.entries.appendAssumeCapacity(.{ .at = p.at, .event = .{ .bytes = self.bytes.items[p.start..][0..p.len] } });
-        _ = self.journal.appendAll(io, self.entries.items, self.options.commit) catch |err| return self.lose(err);
+        _ = self.journal.appendAll(io, self.entries.items, .{ .commit = self.options.commit }) catch |err| return self.lose(err);
         self.failure = null;
     }
 

@@ -84,6 +84,25 @@ test "chronicle: a turn of the drain is one batch, each record the JSON Lines si
     for (batch.records(), from_disk.records()) |a, b| try testing.expectEqualStrings(a.event.bytes, b.event.bytes);
 }
 
+test "chronicle: the logger's deinit appends what was queued, before the sink is freed" {
+    const io = testing.io;
+    var ws: Workspace = .{};
+    try ws.init();
+    defer ws.deinit();
+    const journal = try Journal.open(testing.allocator, io, ws.path, .{});
+    defer journal.deinit(io);
+    {
+        var sink: ChronicleSink = .init(testing.allocator, journal, .{});
+        // It asserts that no record waits.
+        defer sink.deinit();
+        var logger: blackbox.Logger = try .init(testing.allocator, &.{&sink.sink}, .{ .delivery = .{ .queued = .{} } });
+        defer logger.deinit(io);
+        try logger.start(io);
+        for (0..20) |n| logger.scoped(.jobs).info(io, "ran", .{ .n = n });
+    }
+    try expect.equal(@as(u64, 20), (try journal.lastSeq(io)).raw());
+}
+
 test "chronicle: delivered at the call, each record is appended before the call returns" {
     const io = testing.io;
     var ws: Workspace = .{};

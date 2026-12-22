@@ -33,6 +33,7 @@ fn jsonl(comptime blackbox_jsonl: type, gpa: std.mem.Allocator, io: std.Io) !voi
 fn chronicle(comptime blackbox_chronicle: type) void {
     _ = &blackbox_chronicle.ChronicleSink.init;
     _ = &blackbox_chronicle.ChronicleSink.deinit;
+    _ = &blackbox_chronicle.ChronicleSink.appendFailure;
     _ = &blackbox_chronicle.Journal.open;
     comptime {
         if (@FieldType(blackbox_chronicle.ChronicleSink, "sink") != blackbox.Sink) @compileError("the chronicle sink is a blackbox Sink");

@@ -17,17 +17,15 @@ pub fn main(init: std.process.Init) !void {
     var sink: blackbox_chronicle.ChronicleSink = .init(gpa, journal, .{});
     defer sink.deinit();
     var logger: blackbox.Logger = try .init(gpa, &.{&sink.sink}, .{ .delivery = .{ .queued = .{} } });
+    // Ends the drain, once it has appended what is queued.
     defer logger.deinit(io);
-    var drainer = try io.concurrent(blackbox.Logger.drain, .{ &logger, io });
+    try logger.start(io);
 
     const log = logger.scoped(.jobs);
     for (0..10) |n| log.info(io, "ran", .{ .n = n });
-
-    // Canceled, the drain appends what is queued and returns.
-    drainer.cancel(io) catch |err| switch (err) {
-        error.Canceled => log.info(io, "stopped", .{}),
-    };
     // --- README:chronicle ---
 
-    if ((try journal.lastSeq(io)).raw() != 11) return error.Records;
+    // The drain ended, so every record is in the journal.
+    logger.stop(io);
+    if ((try journal.lastSeq(io)).raw() != 10) return error.Records;
 }
