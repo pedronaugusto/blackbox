@@ -2,9 +2,9 @@
 //!
 //! Synchronous delivery encodes a record into the core's scratch buffer and renders it to each
 //! sink at the call. Queued delivery copies the encoded record into a bounded ring, the shared
-//! queue behind its lock or a producer's own ring with none, and `drain`, which the program runs as
-//! a task of its own, renders them: at each turn it takes what every ring holds and renders it in
-//! time order, each ring's own order kept. Before `drain` starts and after it stops, a queued call
+//! queue behind its lock or a producer's own ring with none, and `drain`, which runs on a task of its
+//! own, renders them: at each turn it takes what every ring holds and renders it in time order, each
+//! ring's own order kept. Before `drain` starts and after it stops, a queued call
 //! renders synchronously, so a call never waits for a drain that is not coming and nothing is left
 //! in a ring.
 //!

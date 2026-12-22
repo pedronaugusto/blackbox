@@ -46,18 +46,16 @@ fn queued(gpa: std.mem.Allocator, io: std.Io) !void {
     // --- README:queued ---
     var text: blackbox.TextSink = .init(&out.writer, .{});
     var logger: blackbox.Logger = try .init(gpa, &.{&text.sink}, .{ .delivery = .{ .queued = .{} } });
+    // Ends the drain, once it has rendered what is queued.
     defer logger.deinit(io);
-    var drainer = try io.concurrent(blackbox.Logger.drain, .{ &logger, io });
+    try logger.start(io);
 
     // A task's own ring: no lock between it and the drain.
     const producer = try logger.producer(io, gpa, .literal("64KiB"));
+    defer producer.release(io);
     for (0..100) |i| producer.scoped(.worker).info(io, "step", .{ .i = i });
-    producer.release(io);
-
-    // Canceled, the drain renders what is queued and returns; later records render at the call.
-    drainer.cancel(io) catch |err| switch (err) {
-        error.Canceled => logger.scoped(.worker).info(io, "drained", .{}),
-    };
     // --- README:queued ---
-    if (std.mem.count(u8, out.written(), "\n") != 101) return error.Lines;
+    // The drain ended, so the text can be read.
+    logger.stop(io);
+    if (std.mem.count(u8, out.written(), "\n") != 100) return error.Lines;
 }

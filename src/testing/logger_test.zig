@@ -177,6 +177,128 @@ test "logger: queued records render through the drain and at the call once it st
     }
 }
 
+test "logger: deinit renders what was queued and joins the drain" {
+    const io = testing.io;
+    var c: Collect = .init(testing.allocator);
+    defer c.deinit();
+    {
+        var logger: Logger = try .init(testing.allocator, &.{&c.sink}, .{ .delivery = .{ .queued = .{} } });
+        defer logger.deinit(io);
+        try logger.start(io);
+        const producer = try logger.producer(io, testing.allocator, .literal("64KiB"));
+        defer producer.release(io);
+        // Records queue once the drain runs.
+        while (!logger.core.draining()) io.sleep(.fromMicroseconds(10), .awake) catch {};
+        // The sink is held while they are written, so every one of them is left to the end.
+        var held = logger.core.slots[0].sink.acquireUncancelable(io);
+        defer held.deinit(io);
+        for (0..50) |seq| {
+            if (seq % 2 == 0) logger.scoped(.app).info(io, "shared", .{ .task = 0, .seq = seq }) else producer.scoped(.app).info(io, "own", .{ .task = 1, .seq = seq });
+        }
+        try expect.equal(@as(usize, 0), c.seen.items.len);
+    }
+    try expect.equal(@as(usize, 50), c.seen.items.len);
+    // The drain's last turn handed them on before the logger was freed.
+    try expect.equal(@as(usize, 50), c.flushed);
+    var next: [2]u64 = .{ 0, 1 };
+    for (c.seen.items) |seen| {
+        try expect.equal(next[seen.task], seen.seq);
+        next[seen.task] += 2;
+    }
+}
+
+test "logger: stop twice" {
+    const io = testing.io;
+    var c: Collect = .init(testing.allocator);
+    defer c.deinit();
+    var logger: Logger = try .init(testing.allocator, &.{&c.sink}, .{ .delivery = .{ .queued = .{} } });
+    defer logger.deinit(io);
+    // With no drain started there is none to end.
+    logger.stop(io);
+    try logger.start(io);
+    const log = logger.scoped(.app);
+    log.info(io, "queued or at the call", .{ .seq = 0 });
+    logger.stop(io);
+    try expect.equal(@as(usize, 1), c.seen.items.len);
+    logger.stop(io);
+    // Later records render at the call.
+    log.info(io, "at the call", .{ .seq = 1 });
+    try expect.equal(@as(usize, 2), c.seen.items.len);
+    for (c.seen.items, 0..) |seen, seq| try expect.equal(@as(u64, seq), seen.seq);
+}
+
+test "logger: start under sync does nothing" {
+    const io = testing.io;
+    var c: Collect = .init(testing.allocator);
+    defer c.deinit();
+    var logger: Logger = try .init(testing.allocator, &.{&c.sink}, .{});
+    defer logger.deinit(io);
+    // An Io that has no task to give is never asked for one.
+    try logger.start(.failing);
+    try testing.expect(logger.drainer == null);
+    logger.scoped(.app).info(io, "at the call", .{});
+    try expect.equal(@as(usize, 1), c.seen.items.len);
+    logger.stop(io);
+}
+
+test "logger: a start with no task to run on fails, and records render at the call" {
+    const io = testing.io;
+    var c: Collect = .init(testing.allocator);
+    defer c.deinit();
+    var logger: Logger = try .init(testing.allocator, &.{&c.sink}, .{ .delivery = .{ .queued = .{} } });
+    defer logger.deinit(io);
+    try expect.failure(error.ConcurrencyUnavailable, logger.start(.failing));
+    logger.scoped(.app).info(io, "at the call", .{});
+    try expect.equal(@as(usize, 1), c.seen.items.len);
+}
+
+/// A logger started, `between` records logged, and stopped at once; then one more record.
+const StartStop = struct {
+    logger: Logger,
+    collect: Collect,
+    between: usize,
+
+    fn main(r: *StartStop, io: Io) void {
+        r.logger.start(io) catch @panic("no concurrency");
+        const log = r.logger.scoped(.sim);
+        for (0..r.between) |seq| log.info(io, "r", .{ .task = 0, .seq = seq });
+        r.logger.stop(io);
+        log.info(io, "r", .{ .task = 0, .seq = r.between });
+    }
+};
+
+fn startStop(between: usize, case: *shakedown.Case) !void {
+    var r: StartStop = .{ .logger = undefined, .collect = .init(testing.allocator), .between = between };
+    defer r.collect.deinit();
+    r.logger = try .init(testing.allocator, &.{&r.collect.sink}, .{ .delivery = .{ .queued = .{} } });
+    defer r.logger.deinit(testing.io);
+    const sim = try case.sim(.{});
+    try expect.equal(shakedown.Sim.Outcome.finished, sim.run(StartStop.main, .{ &r, sim.io() }));
+    try expect.equal(between + 1, r.collect.seen.items.len);
+    for (r.collect.seen.items, 0..) |seen, seq| try expect.equal(@as(u64, seq), seen.seq);
+    try expect.equal(r.collect.seen.items.len, r.collect.flushed);
+}
+
+test "logger: start then stop at once" {
+    // On threads, where the task may not have begun when it is canceled.
+    const io = testing.io;
+    for (0..50) |_| {
+        var c: Collect = .init(testing.allocator);
+        defer c.deinit();
+        var logger: Logger = try .init(testing.allocator, &.{&c.sink}, .{ .delivery = .{ .queued = .{} } });
+        defer logger.deinit(io);
+        try logger.start(io);
+        logger.stop(io);
+        logger.scoped(.app).info(io, "at the call", .{});
+        try expect.equal(@as(usize, 1), c.seen.items.len);
+    }
+    // And under every schedule, with nothing logged in between and with a record.
+    for ([_]usize{ 0, 1 }) |between| {
+        const searched = try shakedown.explore(testing.allocator, between, startStop, .{});
+        try testing.expect(searched.complete);
+    }
+}
+
 test "logger: std.log reaches the installed logger, and is counted before" {
     const io = testing.io;
     var c: Collect = .init(testing.allocator);

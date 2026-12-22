@@ -1,5 +1,8 @@
 //! The logger: a run-time level, sinks, and delivery, synchronous or queued (Core.zig holds the
 //! machinery). A logger does not move once a drain or a producer holds it.
+//!
+//! Queued delivery needs a drain. `start` runs it on a task the logger owns, which `stop` or
+//! `deinit` ends; a program that wants the task to itself runs `drain` on one and ends it.
 const Logger = @This();
 const std = @import("std");
 const Io = std.Io;
@@ -19,14 +22,41 @@ pub const Status = Core.Status;
 pub const SinkStatus = Core.SinkStatus;
 
 core: Core,
+/// Private: the task `start` made, until `stop` joins it.
+drainer: ?Io.Future(Io.Cancelable!void) = null,
 
 pub fn init(gpa: Allocator, sinks: []const *Sink, options: Options) error{OutOfMemory}!Logger {
     return .{ .core = try .init(gpa, sinks, options) };
 }
 
-/// Frees the logger. Asserts the drain is not running and every producer was released.
+/// Stops the drain the logger started, then frees. Asserts every producer was released, and that a
+/// drain the program runs on a task of its own has ended.
 pub fn deinit(logger: *Logger, io: Io) void {
+    logger.stop(io);
     logger.core.deinit(io);
+}
+
+/// Starts the drain on a task the logger owns. Does nothing under `.sync`. The logger does not move
+/// after it. Called once. With `error.ConcurrencyUnavailable` no drain runs, and records render at
+/// the call.
+pub fn start(logger: *Logger, io: Io) Io.ConcurrentError!void {
+    switch (logger.core.options.delivery) {
+        .sync => return,
+        .queued => {},
+    }
+    aegis.assert.invariant(logger.drainer == null, "blackbox: a logger is started once");
+    logger.drainer = try io.concurrent(drain, .{ logger, io });
+}
+
+/// Ends that task once it has rendered what is queued. Later records render at the call. Does nothing
+/// when the logger started no drain, or has stopped it.
+pub fn stop(logger: *Logger, io: Io) void {
+    const drainer = if (logger.drainer) |*future| future else return;
+    drainer.cancel(io) catch |err| switch (err) {
+        // The drain's one end.
+        error.Canceled => {},
+    };
+    logger.drainer = null;
 }
 
 /// The calls of one scope.
@@ -45,8 +75,9 @@ pub fn producer(logger: *Logger, io: Io, gpa: Allocator, capacity: aegis.units.B
     return .{ .ring = try logger.core.addRing(io, gpa, capacity) };
 }
 
-/// Renders queued records until canceled; then renders what was queued, marks itself stopped
-/// (later calls render at the call) and returns.
+/// The drain itself, for a program that runs it on a task of its own; that program ends it. Renders
+/// queued records until canceled; then renders what was queued, marks itself stopped (later calls
+/// render at the call) and returns.
 pub fn drain(logger: *Logger, io: Io) Io.Cancelable!void {
     return logger.core.drain(io);
 }
