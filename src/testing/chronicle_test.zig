@@ -98,6 +98,8 @@ test "chronicle: the logger's deinit appends what was queued, before the sink is
         var logger: blackbox.Logger = try .init(testing.allocator, &.{&sink.sink}, .{ .delivery = .{ .queued = .{} } });
         defer logger.deinit(io);
         try logger.start(io);
+        // Records queue once the drain runs.
+        while (!logger.core.draining()) io.sleep(.fromMicroseconds(10), .awake) catch {};
         for (0..20) |n| logger.scoped(.jobs).info(io, "ran", .{ .n = n });
     }
     try expect.equal(@as(u64, 20), (try journal.lastSeq(io)).raw());
