@@ -159,7 +159,7 @@ fn valueBytes(v: anytype) Bytes {
         .bool => .{ .fixed = 1 },
         .null => .{ .fixed = 0 },
         .optional => if (v) |inner| valueBytes(deref(inner)) else .{ .fixed = 0 },
-        .string => .{ .text = string(v).len },
+        .string => .{ .text = v.len },
         .tag => .{ .text = tagName(v).len },
         .error_name => .{ .text = @errorName(v).len },
         .wide => .{ .text = counted("{d}", wideValue(v)) },
@@ -184,14 +184,6 @@ fn counted(comptime format: []const u8, v: anytype) usize {
         error.WriteFailed => aegis.assert.never("blackbox: a discarding writer failed"),
     };
     return @intCast(d.fullCount());
-}
-
-fn string(v: anytype) []const u8 {
-    const T = @TypeOf(v);
-    return switch (@typeInfo(T)) {
-        .array => &v,
-        else => v,
-    };
 }
 
 fn tagName(v: anytype) []const u8 {
@@ -271,7 +263,8 @@ fn putValue(dest: []u8, v: anytype, allot: usize) Written {
             dest[0] = @backingInt(Kind.null);
             return .{ .used = 1, .cut = false };
         },
-        .string => return text(dest, string(v), allot),
+        // An array's bytes are read where `v` holds them, for as long as this call lasts.
+        .string => return text(dest, if (comptime @typeInfo(T) == .array) &v else v, allot),
         .tag => return text(dest, tagName(v), allot),
         .error_name => return text(dest, @errorName(v), allot),
         .wide => return printed(dest, "{d}", wideValue(v), allot),
@@ -397,6 +390,10 @@ test "every kind round trips" {
     var buffer: [1024]u8 = undefined;
     const name: []const u8 = "/index.html";
     const missing: ?u32 = null;
+    var code: [40]u8 = undefined;
+    for (&code, 'A'..) |*b, c| b.* = @intCast(c);
+    var tag: ?[4]u8 = null;
+    tag = code[0..4].*;
     var it = roundTrip(.{
         .status = 200,
         .delta = @as(i32, -7),
@@ -411,6 +408,8 @@ test "every kind round trips" {
         .took = Took.fromRaw(1_200_000),
         .wide = @as(u128, 1) << 100,
         .negative = -5,
+        .code = code,
+        .tag = tag,
     }, 1024, &buffer);
     try expect.equal(@as(u64, 200), it.next().?.value.uint);
     try expect.equal(@as(i64, -7), it.next().?.value.int);
@@ -427,6 +426,9 @@ test "every kind round trips" {
     try testing.expectEqualStrings("1ms200us", it.next().?.value.text.bytes);
     try testing.expectEqualStrings("1267650600228229401496703205376", it.next().?.value.text.bytes);
     try expect.equal(@as(i64, -5), it.next().?.value.int);
+    // An array of bytes given by value, and an optional one.
+    try testing.expectEqualStrings(&code, it.next().?.value.text.bytes);
+    try testing.expectEqualStrings("ABCD", it.next().?.value.text.bytes);
     try expect.equal(@as(?Field, null), it.next());
 }
 
