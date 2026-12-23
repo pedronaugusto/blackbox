@@ -108,9 +108,9 @@ test "jsonl: a child span's parent is the text its parent's record has for span"
     child.end(io);
     span.end(io);
     var lines = std.mem.splitScalar(u8, out.written(), '\n');
-    const of_child = try strand.json.parseStdValue(testing.allocator, lines.next().?, .{}, .{});
+    const of_child = try strand.json.parseStdValue(testing.allocator, lines.next().?, .{});
     defer of_child.deinit();
-    const of_parent = try strand.json.parseStdValue(testing.allocator, lines.next().?, .{}, .{});
+    const of_parent = try strand.json.parseStdValue(testing.allocator, lines.next().?, .{});
     defer of_parent.deinit();
     try testing.expectEqualStrings("00fedcba98765431", of_child.value.object.get("parent").?.string);
     try testing.expectEqualStrings(of_parent.value.object.get("span").?.string, of_child.value.object.get("parent").?.string);
@@ -287,7 +287,7 @@ test "jsonl: two sinks on one file each append after the other, and after the fi
         defer gpa.free(text);
         var lines = std.mem.splitScalar(u8, text, '\n');
         for (0..4) |n| {
-            const parsed = try strand.json.parseStdValue(gpa, lines.next().?, .{}, .{});
+            const parsed = try strand.json.parseStdValue(gpa, lines.next().?, .{});
             defer parsed.deinit();
             try expect.equal(@as(i64, @intCast(n)), parsed.value.object.get("n").?.integer);
         }
@@ -314,7 +314,7 @@ fn expectAfterCutOff(dir: std.Io.Dir, path: []const u8, messages: []const []cons
     try testing.expectEqualStrings("{\"before\":true}", lines.next().?);
     try testing.expectEqualStrings(cut_off, lines.next().?);
     for (messages) |message| {
-        const parsed = try strand.json.parseStdValue(gpa, lines.next() orelse return error.TestUnexpectedResult, .{}, .{});
+        const parsed = try strand.json.parseStdValue(gpa, lines.next() orelse return error.TestUnexpectedResult, .{});
         defer parsed.deinit();
         try testing.expectEqualStrings(message, parsed.value.object.get("msg").?.string);
     }
@@ -440,7 +440,7 @@ test "jsonl: records on a disk that fills are whole lines once there is room aga
     var lines = std.mem.splitScalar(u8, disk.taken.written(), '\n');
     var last: i64 = -1;
     while (lines.next()) |line| {
-        const parsed = try strand.json.parseStdValue(gpa, line, .{}, .{});
+        const parsed = try strand.json.parseStdValue(gpa, line, .{});
         defer parsed.deinit();
         if (std.mem.eql(u8, "after", parsed.value.object.get("msg").?.string)) break;
         const n = parsed.value.object.get("n").?.integer;
@@ -467,7 +467,7 @@ test "jsonl: a record longer than the buffer that breaks off does not take the n
     logger.scoped(.app).info(io, "after", .{ .body = &body });
     var lines = std.mem.splitScalar(u8, disk.taken.written(), '\n');
     try testing.expect(std.mem.find(u8, lines.next().?, "\"broken off\"") != null);
-    const parsed = try strand.json.parseStdValue(gpa, lines.next().?, .{}, .{});
+    const parsed = try strand.json.parseStdValue(gpa, lines.next().?, .{});
     defer parsed.deinit();
     try testing.expectEqualStrings("after", parsed.value.object.get("msg").?.string);
     try testing.expectEqualStrings("", lines.rest());
