@@ -69,7 +69,9 @@ records to the sinks.
 
 A log call never fails: a sink's failure is counted in `status()` with its first error, written as a record
 to the other sinks, and the sink is tried again at the next record. A log call protects its write from
-cancellation, so a canceled task never leaves half a line. `drain` sees a cancel between turns, records
+cancellation, so a canceled task never leaves half a line. A failed write leaves none either: a line goes
+into the writer's buffer whole or not at all, and one longer than the buffer that breaks off is ended
+before the next (`Lines`). `drain` sees a cancel between turns, records
 waiting or not, then takes one last turn, which marks it stopped as it takes the records. So it ends within
 two turns, each of no more than the queues held as it began, however much other tasks go on logging.
 

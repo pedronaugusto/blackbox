@@ -25,6 +25,8 @@ pub const JsonlSink = struct {
     sink: Sink = .{ .vtable = &vtable },
     output: Output,
     options: Options,
+    /// Private: whether the last record's line broke off.
+    lines: blackbox.Lines = .{},
     /// Set by `reopen` from any task; the next write, under the sink's lock, opens the file.
     asked: aegis.Atomic(Asked) = .init(.no),
 
@@ -140,7 +142,7 @@ pub const JsonlSink = struct {
 
     fn write(sink: *Sink, io: Io, record: *const Record) Sink.WriteError!void {
         const self: *JsonlSink = @fieldParentPtr("sink", sink);
-        try render(try self.target(io), record, self.options);
+        try self.lines.write(try self.target(io), Line{ .record = record, .options = self.options });
     }
 
     /// The logger's flush. A file that is not open has nothing to hand on: a failed open, or a write
@@ -164,10 +166,16 @@ pub const JsonlSink = struct {
                     .failed => {},
                     .open => |*o| if (asked) closeFile(o, io) else return &o.writer.interface,
                 };
+                // What the old file took may end part way through a line, and the path may name it still.
+                flushed catch {
+                    self.lines.torn = true;
+                };
                 const opened = append(io, f.dir.get(), f.path, f.buffer) catch |err| {
                     f.state = .{ .failed = err };
                     return error.WriteFailed;
                 };
+                // A new file has no line that broke off.
+                if (opened.writer.pos == 0) self.lines.torn = false;
                 f.state = .{ .open = opened };
                 try flushed;
                 return &f.state.open.writer.interface;
@@ -190,6 +198,16 @@ fn append(io: Io, dir: Io.Dir, path: []const u8, buffer: []u8) JsonlSink.OpenErr
     try w.seekToUnbuffered(try file.length(io));
     return .{ .file = .init(file), .writer = w };
 }
+
+/// A record as the line `render` writes.
+const Line = struct {
+    record: *const Record,
+    options: JsonlSink.Options,
+
+    pub fn writeTo(line: Line, w: *Io.Writer) Io.Writer.Error!void {
+        return render(w, line.record, line.options);
+    }
+};
 
 /// One record as one JSON line, its newline included.
 pub fn render(w: *Io.Writer, record: *const Record, options: JsonlSink.Options) Io.Writer.Error!void {

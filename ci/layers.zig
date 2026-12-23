@@ -4,7 +4,7 @@ const gantry = @import("gantry");
 pub const layers: []const gantry.rules.Layer = &.{
     .{ .name = "vocabulary", .patterns = &.{ "src/level.zig", "src/ids.zig", "src/options.zig" } },
     .{ .name = "record", .patterns = &.{ "src/Site.zig", "src/encode.zig", "src/Record.zig", "src/queue.zig" } },
-    .{ .name = "sink", .patterns = &.{ "src/Sink.zig", "src/sink/text.zig" } },
+    .{ .name = "sink", .patterns = &.{ "src/Sink.zig", "src/sink/Lines.zig", "src/sink/text.zig" } },
     .{ .name = "core", .patterns = &.{"src/Core.zig"} },
     .{ .name = "trace", .patterns = &.{"src/Span.zig"} },
     .{ .name = "calls", .patterns = &.{ "src/scoped.zig", "src/Producer.zig" } },
@@ -46,6 +46,7 @@ pub const required = [_][]const u8{
     "src/Record.zig",
     "src/queue.zig",
     "src/Sink.zig",
+    "src/sink/Lines.zig",
     "src/sink/text.zig",
     "src/Core.zig",
     "src/scoped.zig",

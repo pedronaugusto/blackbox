@@ -17,6 +17,7 @@ All notable changes to blackbox are documented here. The format follows
 
 - `Logger.start` runs the drain on a task the logger owns, and does nothing under `.sync`. `Logger.stop` ends that task once it has rendered what is queued. `Logger.drain` stays, for a program that runs it on a task of its own and ends it.
 - `JsonlSink.flush` hands what the sink holds to the file or the writer. `JsonlSink.deinit` writes what is left as best it can, then closes the file; a sink over a writer only flushes it.
+- `blackbox.Lines` writes whole lines through a writer, for a sink that writes each record as one: the text and JSON Lines sinks write through it.
 
 ### Changed
 
@@ -34,6 +35,7 @@ All notable changes to blackbox are documented here. The format follows
 - The report of a sink whose flush failed is flushed too, in the sinks before it as in those after, so a `ChronicleSink` holds no record when its logger is freed. Its `deinit` could panic after a later sink failed on the last record.
 - `std_log.uninstall` returns once no `std.log` call on any thread holds the logger, so `deinit` can follow it while libraries' threads go on logging. `install` waits so for the logger installed before it.
 - A record logged through a span passes or fails its scope's own floor in `log_scope_levels`, as one logged through the scope does. It was held to `log_level` whatever the scope's floor.
+- A text or JSON Lines record whose write fails leaves no part of its line in the writer's buffer, and one longer than the buffer that breaks off on its way out is ended before the next, so every record that is not counted as failed is a line of its own.
 
 ## [0.1.1] - 2026-12-21
 

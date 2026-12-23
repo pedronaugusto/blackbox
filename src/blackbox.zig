@@ -16,6 +16,7 @@ pub const Field = @import("encode.zig").Field;
 pub const Value = @import("encode.zig").Value;
 pub const Text = @import("encode.zig").Text;
 pub const TextSink = @import("sink/text.zig").TextSink;
+pub const Lines = @import("sink/Lines.zig");
 pub const std_log = @import("std_log.zig");
 
 pub const lint_rules = .{

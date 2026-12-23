@@ -8,6 +8,7 @@ const JsonlSink = @import("blackbox_jsonl").JsonlSink;
 const strand = @import("strand");
 const shakedown = @import("shakedown");
 const gen = shakedown.gen;
+const Disk = @import("Disk.zig");
 
 /// A line from `"level"` on: what does not change from run to run.
 fn afterTime(line: []const u8) []const u8 {
@@ -312,6 +313,56 @@ test "jsonl: flush returns the writer's error, and deinit over a writer only flu
     try w.interface.writeAll("{}\n");
     try w.interface.flush();
     try expect.equal(@as(usize, 2), try linesOf(tmp.dir, "kept.jsonl"));
+}
+
+test "jsonl: records on a disk that fills are whole lines once there is room again" {
+    const io = testing.io;
+    const gpa = testing.allocator;
+    var buffer: [512]u8 = undefined;
+    var disk: Disk = .init(gpa, &buffer, 0);
+    defer disk.deinit();
+    var sink: JsonlSink = .init(&disk.writer, .{});
+    var logger: blackbox.Logger = try .init(gpa, &.{&sink.sink}, .{});
+    defer logger.deinit(io);
+    const log = logger.scoped(.app);
+    // The buffer holds the first few; the disk takes none.
+    for (0..20) |n| log.info(io, "full", .{ .n = n });
+    disk.room = 10_000;
+    log.info(io, "after", .{});
+    var lines = std.mem.splitScalar(u8, disk.taken.written(), '\n');
+    var last: i64 = -1;
+    while (lines.next()) |line| {
+        const parsed = try strand.json.parseStdValue(gpa, line, .{}, .{});
+        defer parsed.deinit();
+        if (std.mem.eql(u8, "after", parsed.value.object.get("msg").?.string)) break;
+        const n = parsed.value.object.get("n").?.integer;
+        try testing.expect(n > last);
+        last = n;
+    }
+    try testing.expect(last > 0);
+    try testing.expectEqualStrings("", lines.rest());
+}
+
+test "jsonl: a record longer than the buffer that breaks off does not take the next one with it" {
+    const io = testing.io;
+    const gpa = testing.allocator;
+    var buffer: [64]u8 = undefined;
+    var disk: Disk = .init(gpa, &buffer, 100);
+    defer disk.deinit();
+    var sink: JsonlSink = .init(&disk.writer, .{});
+    var logger: blackbox.Logger = try .init(gpa, &.{&sink.sink}, .{});
+    defer logger.deinit(io);
+    const body: [200]u8 = @splat('b');
+    logger.scoped(.app).info(io, "broken off", .{ .body = &body });
+    try testing.expect(logger.sinkStatus(0).failures.raw() > 0);
+    disk.room = 10_000;
+    logger.scoped(.app).info(io, "after", .{ .body = &body });
+    var lines = std.mem.splitScalar(u8, disk.taken.written(), '\n');
+    try testing.expect(std.mem.find(u8, lines.next().?, "\"broken off\"") != null);
+    const parsed = try strand.json.parseStdValue(gpa, lines.next().?, .{}, .{});
+    defer parsed.deinit();
+    try testing.expectEqualStrings("after", parsed.value.object.get("msg").?.string);
+    try testing.expectEqualStrings("", lines.rest());
 }
 
 test "jsonl: a write after deinit's close fails and creates no file" {

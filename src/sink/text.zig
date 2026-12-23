@@ -9,6 +9,7 @@
 const std = @import("std");
 const almanac = @import("almanac");
 const Sink = @import("../Sink.zig");
+const Lines = @import("Lines.zig");
 const Record = @import("../Record.zig");
 const encode = @import("../encode.zig");
 const ids = @import("../ids.zig");
@@ -18,6 +19,8 @@ pub const TextSink = struct {
     sink: Sink = .{ .vtable = &vtable },
     writer: *std.Io.Writer,
     options: Options,
+    /// Private: whether the last record's line broke off.
+    lines: Lines = .{},
 
     pub const Options = struct {
         /// `std.Io.Terminal.Mode.detect(io, file, NO_COLOR, CLICOLOR_FORCE)` with the environment the
@@ -36,7 +39,12 @@ pub const TextSink = struct {
     fn write(sink: *Sink, io: std.Io, record: *const Record) Sink.WriteError!void {
         _ = io;
         const self: *TextSink = @fieldParentPtr("sink", sink);
-        try render(self.writer, record, self.options);
+        const whole: Line = .{ .record = record, .options = self.options };
+        switch (self.options.color) {
+            .no_color, .escape_codes => try self.lines.write(self.writer, whole),
+            // Its colours are set on the console between a line's parts.
+            .windows_api => try self.lines.writeThrough(self.writer, whole),
+        }
         try self.writer.flush();
     }
 
@@ -44,6 +52,16 @@ pub const TextSink = struct {
         _ = io;
         const self: *TextSink = @fieldParentPtr("sink", sink);
         try self.writer.flush();
+    }
+};
+
+/// A record as the line `render` writes.
+const Line = struct {
+    record: *const Record,
+    options: TextSink.Options,
+
+    pub fn writeTo(l: Line, w: *std.Io.Writer) std.Io.Writer.Error!void {
+        return render(w, l.record, l.options);
     }
 };
 
