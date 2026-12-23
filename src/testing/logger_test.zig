@@ -253,12 +253,17 @@ test "logger: a start with no task to run on fails, and records render at the ca
 }
 
 /// A logger started, `between` records logged, and stopped at once; then one more record.
+///
+/// This one and every simulated run below free their logger inside the simulation, on its `Io`,
+/// since the drain is a task of it that no other `Io` can end. A run that ends early drops its
+/// tasks where they stand and frees nothing, so what it held is the case's (`Case.gpa`).
 const StartStop = struct {
     logger: Logger,
     collect: Collect,
     between: usize,
 
     fn main(r: *StartStop, io: Io) void {
+        defer r.logger.deinit(io);
         r.logger.start(io) catch @panic("no concurrency");
         const log = r.logger.scoped(.sim);
         for (0..r.between) |seq| log.info(io, "r", .{ .task = 0, .seq = seq });
@@ -268,10 +273,8 @@ const StartStop = struct {
 };
 
 fn startStop(between: usize, case: *shakedown.Case) !void {
-    var r: StartStop = .{ .logger = undefined, .collect = .init(testing.allocator), .between = between };
-    defer r.collect.deinit();
-    r.logger = try .init(testing.allocator, &.{&r.collect.sink}, .{ .delivery = .{ .queued = .{} } });
-    defer r.logger.deinit(testing.io);
+    var r: StartStop = .{ .logger = undefined, .collect = .init(case.gpa), .between = between };
+    r.logger = try .init(case.gpa, &.{&r.collect.sink}, .{ .delivery = .{ .queued = .{} } });
     const sim = try case.sim(.{});
     try expect.equal(shakedown.Sim.Outcome.finished, sim.run(StartStop.main, .{ &r, sim.io() }));
     try expect.equal(between + 1, r.collect.seen.items.len);
@@ -335,8 +338,14 @@ const Run = struct {
     looked: bool = false,
     /// Records the tasks have written.
     written: usize = 0,
+    /// Records the logger counted dropped, read before it was freed.
+    dropped: u64 = 0,
 
     fn main(run: *Run, io: Io) void {
+        defer {
+            run.dropped = run.logger.status().dropped.raw();
+            run.logger.deinit(io);
+        }
         var drainer = io.concurrent(Logger.drain, .{ &run.logger, io }) catch @panic("no concurrency");
         var group: Io.Group = .init;
         for (0..run.tasks) |t| group.concurrent(io, task, .{ run, io, t }) catch @panic("no concurrency");
@@ -379,7 +388,7 @@ const Run = struct {
 /// draws, not a thread race.
 fn delivery(_: void, case: *shakedown.Case) !void {
     const s = case.source;
-    const gpa = testing.allocator;
+    const gpa = case.gpa;
     const drop = gen.boolean(s);
     var run: Run = .{
         .logger = undefined,
@@ -390,9 +399,7 @@ fn delivery(_: void, case: *shakedown.Case) !void {
         .stop_after = .fromNanoseconds(gen.intRange(s, u32, 0, 200_000)),
         .settle = gen.boolean(s),
     };
-    defer run.collect.deinit();
     run.logger = try .init(gpa, &.{&run.collect.sink}, .{ .max_record = .literal("1KiB"), .delivery = .{ .queued = .{ .capacity = .literal("1KiB"), .when_full = if (drop) .drop else .block } } });
-    defer run.logger.deinit(testing.io);
     const sim = try case.sim(.{ .executor = .threads, .yield_per_million = 200_000 });
     try expect.equal(shakedown.Sim.Outcome.finished, sim.run(Run.main, .{ &run, sim.io() }));
     try expectDelivered(&run, drop);
@@ -411,9 +418,8 @@ fn expectDelivered(run: *Run, drop: bool) !void {
         next[seen.task] = seen.seq + 1;
         rendered += 1;
     }
-    const dropped = run.logger.status().dropped.raw();
-    try expect.equal(run.tasks * run.per_task, rendered + dropped);
-    if (!drop) try expect.equal(@as(u64, 0), dropped);
+    try expect.equal(run.tasks * run.per_task, rendered + run.dropped);
+    if (!drop) try expect.equal(@as(u64, 0), run.dropped);
     // A running drain renders what is queued without being stopped.
     if (run.settle and !drop) try expect.equal(run.tasks * run.per_task, run.before_stop);
     // Every record was handed on: a sink was flushed after the turn, the call or the owner's
@@ -428,11 +434,9 @@ test "logger: every record once per sink or counted dropped, each task's order k
 /// The smallest shape of the stop's race, every schedule of it: one task logging two records, through
 /// the shared queue or its own ring, while the drain is canceled.
 fn stopRace(own: bool, case: *shakedown.Case) !void {
-    const gpa = testing.allocator;
+    const gpa = case.gpa;
     var run: Run = .{ .logger = undefined, .collect = .init(gpa), .tasks = 1, .per_task = 2, .rings = @intFromBool(own), .stop_after = .fromNanoseconds(0), .settle = false };
-    defer run.collect.deinit();
     run.logger = try .init(gpa, &.{&run.collect.sink}, .{ .delivery = .{ .queued = .{} } });
-    defer run.logger.deinit(testing.io);
     const sim = try case.sim(.{});
     try expect.equal(shakedown.Sim.Outcome.finished, sim.run(Run.main, .{ &run, sim.io() }));
     try expectDelivered(&run, false);
@@ -452,6 +456,7 @@ const StopRace = struct {
     last: Io.Event = .unset,
 
     fn main(r: *StopRace, io: Io) void {
+        defer r.logger.deinit(io);
         var drainer = io.concurrent(Logger.drain, .{ &r.logger, io }) catch @panic("no concurrency");
         while (!r.logger.core.draining()) io.sleep(.fromNanoseconds(1), .awake) catch {};
         var logging = io.concurrent(StopRace.task, .{ r, io }) catch @panic("no concurrency");
@@ -463,7 +468,7 @@ const StopRace = struct {
     }
 
     fn task(r: *StopRace, io: Io) void {
-        const producer = if (r.own) r.logger.producer(io, testing.allocator, .literal("1KiB")) catch @panic("OOM") else null;
+        const producer = if (r.own) r.logger.producer(io, r.collect.gpa, .literal("1KiB")) catch @panic("OOM") else null;
         for (0..r.records) |seq| {
             if (seq + 1 == r.records) r.last.set(io);
             if (producer) |p| p.scoped(.sim).info(io, "r", .{ .task = 0, .seq = seq }) else r.logger.scoped(.sim).info(io, "r", .{ .task = 0, .seq = seq });
@@ -474,10 +479,8 @@ const StopRace = struct {
 
 fn stopRaceAtPoints(_: void, case: *shakedown.Case) !void {
     const s = case.source;
-    var r: StopRace = .{ .logger = undefined, .collect = .init(testing.allocator), .own = gen.boolean(s), .records = gen.intRange(s, usize, 1, 3) };
-    defer r.collect.deinit();
-    r.logger = try .init(testing.allocator, &.{&r.collect.sink}, .{ .delivery = .{ .queued = .{} } });
-    defer r.logger.deinit(testing.io);
+    var r: StopRace = .{ .logger = undefined, .collect = .init(case.gpa), .own = gen.boolean(s), .records = gen.intRange(s, usize, 1, 3) };
+    r.logger = try .init(case.gpa, &.{&r.collect.sink}, .{ .delivery = .{ .queued = .{} } });
     const sim = try case.sim(.{});
     try expect.equal(shakedown.Sim.Outcome.finished, sim.run(StopRace.main, .{ &r, sim.io() }));
     try expect.equal(r.records, r.collect.seen.items.len);
