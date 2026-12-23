@@ -54,8 +54,9 @@ pub fn start(logger: *Logger, io: Io) Io.ConcurrentError!void {
 /// Other tasks may go on logging meanwhile: the drain finishes the turn it is in, takes one last turn
 /// and ends. A turn renders what the shared queue and the producers' rings held as it began, and one
 /// record of the drops when there were any, so `stop` waits for at most twice their capacity in
-/// records and two of those. A record logged once the last turn has begun renders at its call, after
-/// that turn.
+/// records and two of those, and for a report to the other sinks each time a sink begins to fail. A
+/// record logged once the last turn has begun renders at its call, after those logged before it
+/// through the same queue or producer.
 pub fn stop(logger: *Logger, io: Io) void {
     const drainer = if (logger.drainer) |*future| future else return;
     drainer.cancel(io) catch |err| switch (err) {
