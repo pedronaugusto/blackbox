@@ -29,6 +29,7 @@ All notable changes to blackbox are documented here. The format follows
 - A field or a `std.log` argument that holds a secret is refused at compile time however deep it holds it, and through an error union. The check looks at each type once, so an argument that reaches many types compiles.
 - A record never takes more than `max_record` bytes: the fields that do not fit with every text cut are left out, and the record counts as cut.
 - A queue or a producer's ring that has been rendered empty takes any record up to `max_record`: each holds at least twice that, and a smaller `capacity` is rounded up. One under it could wait, or drop, with nothing queued.
+- A sink that takes records but fails to hand them on (a full disk, a journal that refuses appends) is reported to the other sinks once for each run of failures.
 
 ## [0.1.1] - 2026-12-21
 

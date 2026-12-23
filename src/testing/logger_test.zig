@@ -20,6 +20,8 @@ const Collect = struct {
     seen: std.ArrayList(Seen) = .empty,
     lines: std.Io.Writer.Allocating,
     failing: bool = false,
+    /// Takes records and fails to hand them on.
+    stuck: bool = false,
     /// How many records it had seen when it was last flushed.
     flushed: usize = 0,
     /// How often it was flushed.
@@ -56,6 +58,7 @@ const Collect = struct {
     fn flush(sink: *blackbox.Sink, io: Io) blackbox.Sink.WriteError!void {
         _ = io;
         const c: *Collect = @alignCast(@fieldParentPtr("sink", sink));
+        if (c.stuck) return error.WriteFailed;
         c.flushed = c.seen.items.len;
         c.flushes += 1;
     }
@@ -105,6 +108,29 @@ test "logger: a failing sink is counted, reported to the others, and tried again
     bad.failing = false;
     log.info(io, "three", .{});
     try expect.equal(@as(usize, 1), bad.seen.items.len);
+}
+
+test "logger: a sink that takes records and fails to hand them on is reported once, until it hands one on" {
+    const io = testing.io;
+    var good: Collect = .init(testing.allocator);
+    defer good.deinit();
+    var bad: Collect = .init(testing.allocator);
+    defer bad.deinit();
+    bad.stuck = true;
+    var logger: Logger = try .init(testing.allocator, &.{ &good.sink, &bad.sink }, .{});
+    defer logger.deinit(io);
+    const log = logger.scoped(.app);
+    for (0..3) |_| log.info(io, "r", .{});
+    try expect.equal(@as(u64, 3), logger.sinkStatus(1).failures.raw());
+    try expect.equal(@as(usize, 4), good.seen.items.len);
+    try testing.expectEqualStrings("sink failed", good.seen.items[1].message);
+    // Handed on, then stuck again: a new run, and its own report.
+    bad.stuck = false;
+    log.info(io, "r", .{});
+    bad.stuck = true;
+    log.info(io, "r", .{});
+    try expect.equal(@as(usize, 7), good.seen.items.len);
+    try testing.expectEqualStrings("sink failed", good.seen.items[6].message);
 }
 
 test "logger: a text past max_record is cut, marked and counted" {

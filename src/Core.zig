@@ -81,7 +81,9 @@ pub const Point = enum {
 const DrainState = enum(u8) { idle, running, stopped };
 const Sleep = enum(u8) { awake, asleep };
 const ErrorCode = enum(u16) { none = 0, _ };
-const Health = enum(u8) { healthy, failing };
+/// Whether a sink fails. One that failed is `recovering` once it takes a record, which it may only have
+/// buffered, and `healthy` once it has handed that on.
+const Health = enum(u8) { healthy, failing, recovering };
 
 /// A sink and its record of failures.
 const Slot = struct {
@@ -524,7 +526,9 @@ fn flushSinks(core: *Core, io: Io) void {
             defer sink.deinit(io);
             break :blk sink.value().*.flush(io);
         };
-        result catch |err| core.failed(io, slot, err);
+        if (result) |_| {
+            if (slot.health.load(.monotonic) == .recovering) slot.health.store(.healthy, .monotonic);
+        } else |err| core.failed(io, slot, err);
     }
 }
 
@@ -654,7 +658,7 @@ pub fn renderAll(core: *Core, io: Io, record: *const Record) void {
             break :blk sink.value().*.write(io, record);
         };
         if (result) |_| {
-            slot.health.store(.healthy, .monotonic);
+            if (slot.health.load(.monotonic) == .failing) slot.health.store(.recovering, .monotonic);
         } else |err| core.failed(io, slot, err);
     }
 }
@@ -666,10 +670,11 @@ fn countFailure(core: *Core, slot: *Slot, err: Sink.WriteError) void {
     _ = slot.first.cmpxchgStrong(.none, @fromBackingInt(@intCast(@intFromError(err))), .monotonic, .monotonic);
 }
 
-/// Counts a sink's failure; the first of a run of them is reported to the other sinks.
+/// Counts a sink's failure; the first of a run of them is reported to the other sinks. A run ends once
+/// the sink has handed a record on.
 fn failed(core: *Core, io: Io, slot: *Slot, err: Sink.WriteError) void {
     core.countFailure(slot, err);
-    if (slot.health.swap(.failing, .monotonic) == .failing) return;
+    if (slot.health.swap(.failing, .monotonic) != .healthy) return;
     const index = (@intFromPtr(slot) - @intFromPtr(core.slots.ptr)) / @sizeOf(Slot);
     core.renderInternal(io, failed_site, .{ .sink = index, .@"error" = err }, index);
 }
