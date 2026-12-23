@@ -105,6 +105,10 @@ const Consumer = struct {
     released: std.ArrayList(*Ring) = .empty,
 };
 
+/// Which turn is taken. The drain's last marks the drain stopped at the instant it takes the records,
+/// so it renders what the rings held then, and every later record renders at its call.
+const Turn = enum { ordinary, last };
+
 /// Records to render in a turn: the shared queue's copy, or a producer's ring up to the tail seen.
 const Source = struct {
     ring: ?*Ring,
@@ -367,11 +371,11 @@ fn enqueue(core: *Core, io: Io, encoded: anytype) void {
     shared.deinit(io);
 }
 
-/// Rendered at the call once no drain runs, after what the queues still hold: a drain that stopped
-/// may not have taken its last turn yet, and the caller's own records queued before this one come
-/// first. Once the drain stopped, its last turn has rendered them or this turn does.
+/// Rendered at the call once no drain runs, after what was queued before it: a drain that stopped
+/// may still be rendering its last turn, which holds the caller's own earlier records. This turn
+/// waits for that one to end, and renders what any ring still holds.
 fn renderAfterQueued(core: *Core, io: Io, encoded: anytype) void {
-    core.turn(io);
+    core.turn(io, .ordinary);
     core.renderNow(io, encoded);
 }
 
@@ -459,32 +463,38 @@ pub fn release(core: *Core, io: Io, p: *Ring) void {
     p.destroy();
 }
 
-/// Renders queued records until canceled; then renders what was queued, marks itself stopped
-/// (later calls render at the call) and returns.
+/// Renders queued records until canceled; then takes one last turn, which marks the drain stopped
+/// (later calls render at the call), and returns. A cancel is seen between turns, whether or not
+/// records wait, so at most two turns begin or go on after it: the one it found under way, and the
+/// last. Each renders no more than the rings held as it took their records.
 pub fn drain(core: *Core, io: Io) Io.Cancelable!void {
     const before = core.state.swap(.running, .seq_cst);
     aegis.assert.invariant(before == .idle, "blackbox: a core is drained once");
     while (true) {
-        core.turn(io);
-        var shared = core.shared.acquireUncancelable(io);
-        core.sleep.store(.asleep, .seq_cst);
-        if (!core.pending(shared.value())) {
-            shared.wait(&core.work, io, .none) catch |err| switch (err) {
-                error.Canceled => {
-                    core.sleep.store(.awake, .seq_cst);
-                    core.state.store(.stopped, .seq_cst);
-                    core.room.broadcast(io);
-                    shared.deinit(io);
-                    core.turn(io);
-                    return error.Canceled;
-                },
-                error.Timeout => aegis.assert.never("blackbox: a wait with no deadline timed out"),
-                error.WaiterLimit => aegis.assert.never("blackbox: the drain is the one task waiting for work"),
-            };
-        }
-        core.sleep.store(.awake, .seq_cst);
-        shared.deinit(io);
+        core.waitWork(io) catch |err| switch (err) {
+            error.Canceled => {
+                core.turn(io, .last);
+                return error.Canceled;
+            },
+        };
+        core.turn(io, .ordinary);
     }
+}
+
+/// Waits until a ring holds a record. A cancel ends it even when one does: other tasks may log
+/// without a gap, and the drain would then never wait.
+fn waitWork(core: *Core, io: Io) Io.Cancelable!void {
+    try io.checkCancel();
+    var shared = core.shared.acquireUncancelable(io);
+    defer shared.deinit(io);
+    core.sleep.store(.asleep, .seq_cst);
+    defer core.sleep.store(.awake, .seq_cst);
+    if (core.pending(shared.value())) return;
+    shared.wait(&core.work, io, .none) catch |err| switch (err) {
+        error.Canceled => return error.Canceled,
+        error.Timeout => aegis.assert.never("blackbox: a wait with no deadline timed out"),
+        error.WaiterLimit => aegis.assert.never("blackbox: the drain is the one task waiting for work"),
+    };
 }
 
 /// Whether any ring holds a record; with the shared queue's lock held.
@@ -499,7 +509,7 @@ fn pending(core: *const Core, shared: *const Shared) bool {
 pub fn flush(core: *Core, io: Io) void {
     const protection = io.swapCancelProtection(.blocked);
     defer _ = io.swapCancelProtection(protection);
-    core.turn(io);
+    core.turn(io, .ordinary);
     core.flushSinks(io);
 }
 
@@ -517,8 +527,9 @@ fn flushSinks(core: *Core, io: Io) void {
     }
 }
 
-/// One turn of the drain: every record queued now, in time order, each ring's own order kept.
-fn turn(core: *Core, io: Io) void {
+/// One turn of the drain: every record queued now, in time order, each ring's own order kept. A
+/// record queued after the turn took them is left to the next.
+fn turn(core: *Core, io: Io, which: Turn) void {
     const protection = io.swapCancelProtection(.blocked);
     defer _ = io.swapCancelProtection(protection);
     var consumer_guard = core.consumer.acquireUncancelable(io);
@@ -530,6 +541,9 @@ fn turn(core: *Core, io: Io) void {
         var shared_guard = core.shared.acquireUncancelable(io);
         defer shared_guard.deinit(io);
         const shared = shared_guard.value();
+        // Before the rings' tails are read: a producer that publishes past the tail read here finds
+        // the drain stopped, and renders its record itself.
+        if (which == .last) core.state.store(.stopped, .seq_cst);
         // The shared queue's records, copied out so its lock is not held while sinks write.
         var copied: usize = 0;
         var head = shared.head;
@@ -540,7 +554,7 @@ fn turn(core: *Core, io: Io) void {
             head = r.after;
         }
         shared.head = head;
-        if (copied > 0) core.room.broadcast(io);
+        if (copied > 0 or which == .last) core.room.broadcast(io);
         consumer.sources.appendAssumeCapacity(.{ .ring = null, .bytes = consumer.local, .head = 0, .tail = copied });
         for (shared.rings.items) |p| {
             // A released producer writes no more: what it holds now is all it will hold.

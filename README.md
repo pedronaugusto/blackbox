@@ -77,9 +77,10 @@ for (0..100) |i| producer.scoped(.worker).info(io, "step", .{ .i = i });
 <!-- END GENERATED -->
 
 `stop` ends the drain before `deinit`, to read what the sinks wrote or to flush one by hand; later
-records render at the call. Under `.sync`, `start` does nothing, so a program that picks delivery
-from its configuration calls it either way. A program that wants the drain on a task of its own runs
-`Logger.drain` there and ends it before `deinit`.
+records render at the call. It ends even while other tasks go on logging: the drain finishes the turn
+it is in, then renders what the queues hold at that moment. Under `.sync`, `start` does nothing, so
+a program that picks delivery from its configuration calls it either way. A program that wants the
+drain on a task of its own runs `Logger.drain` there and ends it before `deinit`.
 
 ### JSON Lines
 

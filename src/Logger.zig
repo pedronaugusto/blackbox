@@ -50,6 +50,12 @@ pub fn start(logger: *Logger, io: Io) Io.ConcurrentError!void {
 
 /// Ends that task once it has rendered what is queued. Later records render at the call. Does nothing
 /// when the logger started no drain, or has stopped it.
+///
+/// Other tasks may go on logging meanwhile: the drain finishes the turn it is in, takes one last turn
+/// and ends. A turn renders what the shared queue and the producers' rings held as it began, and one
+/// record of the drops when there were any, so `stop` waits for at most twice their capacity in
+/// records and two of those. A record logged once the last turn has begun renders at its call, after
+/// that turn.
 pub fn stop(logger: *Logger, io: Io) void {
     const drainer = if (logger.drainer) |*future| future else return;
     drainer.cancel(io) catch |err| switch (err) {
@@ -77,7 +83,7 @@ pub fn producer(logger: *Logger, io: Io, gpa: Allocator, capacity: aegis.units.B
 
 /// The drain itself, for a program that runs it on a task of its own; that program ends it. Renders
 /// queued records until canceled; then renders what was queued, marks itself stopped (later calls
-/// render at the call) and returns.
+/// render at the call) and returns, within the bound `stop` states.
 pub fn drain(logger: *Logger, io: Io) Io.Cancelable!void {
     return logger.core.drain(io);
 }

@@ -22,6 +22,7 @@ All notable changes to blackbox are documented here. The format follows
 
 ### Fixed
 
+- A canceled `Logger.drain` ends within two turns however much other tasks go on logging: the turn it is in, then a last one of what the queues hold at that moment. It saw the cancel only when every queue was empty, so it could run for as long as they logged.
 - A record written to a `JsonlSink` after its file was closed fails and is counted, where it opened the file again and left it open.
 
 ## [0.1.1] - 2026-12-21

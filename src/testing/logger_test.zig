@@ -22,6 +22,10 @@ const Collect = struct {
     failing: bool = false,
     /// How many records it had seen when it was last flushed.
     flushed: usize = 0,
+    /// How often it was flushed.
+    flushes: usize = 0,
+    /// How long it takes over a record, if any time.
+    takes: ?Io.Duration = null,
 
     const Seen = struct { task: u64, seq: u64, level: blackbox.Level, message: []const u8, span: ?u64, trace: ?u128 };
     const vtable: blackbox.Sink.VTable = .{ .write = write, .flush = flush };
@@ -36,8 +40,8 @@ const Collect = struct {
     }
 
     fn write(sink: *blackbox.Sink, io: Io, record: *const blackbox.Record) blackbox.Sink.WriteError!void {
-        _ = io;
         const c: *Collect = @fieldParentPtr("sink", sink);
+        if (c.takes) |d| io.sleep(d, .awake) catch {};
         if (c.failing) return error.WriteFailed;
         var seen: Seen = .{ .task = 0, .seq = 0, .level = record.level, .message = record.message(), .span = if (record.span) |s| s.raw() else null, .trace = if (record.trace) |t| t.raw() else null };
         var it = record.fields();
@@ -53,6 +57,7 @@ const Collect = struct {
         _ = io;
         const c: *Collect = @fieldParentPtr("sink", sink);
         c.flushed = c.seen.items.len;
+        c.flushes += 1;
     }
 
     fn text(c: *Collect) []const u8 {
@@ -300,6 +305,73 @@ test "logger: start then stop at once" {
         const searched = try shakedown.explore(testing.allocator, between, startStop, .{});
         try testing.expect(searched.complete);
     }
+}
+
+/// A task that logs until the drain has ended, faster than the sink takes the records, so the queue
+/// holds one whenever the drain looks; and a main task that stops the logger meanwhile.
+const Endless = struct {
+    logger: Logger,
+    collect: Collect,
+    own: bool,
+    stopped: bool = false,
+    logged: u64 = 0,
+    dropped: u64 = 0,
+    /// The turns that ended between the call of `stop` and its return.
+    turns: usize = 0,
+
+    fn main(r: *Endless, io: Io) void {
+        defer {
+            r.dropped = r.logger.status().dropped.raw();
+            r.logger.deinit(io);
+        }
+        r.logger.start(io) catch @panic("no concurrency");
+        while (!r.logger.core.draining()) io.sleep(.fromNanoseconds(1), .awake) catch {};
+        var logging = io.concurrent(task, .{ r, io }) catch @panic("no concurrency");
+        while (r.collect.seen.items.len < 20) io.sleep(.fromMicroseconds(1), .awake) catch {};
+        const before = r.collect.flushes;
+        r.logger.stop(io);
+        // A record rendered at its call takes the sink some time, so none is flushed before this.
+        r.turns = r.collect.flushes - before;
+        r.stopped = true;
+        logging.await(io);
+    }
+
+    fn task(r: *Endless, io: Io) void {
+        const producer = if (r.own) r.logger.producer(io, r.collect.gpa, .literal("1KiB")) catch @panic("OOM") else null;
+        while (!r.stopped) : (r.logged += 1) {
+            if (producer) |p| p.scoped(.sim).info(io, "r", .{ .task = 0, .seq = r.logged }) else r.logger.scoped(.sim).info(io, "r", .{ .task = 0, .seq = r.logged });
+            io.sleep(.fromNanoseconds(100), .awake) catch {};
+        }
+        if (producer) |p| p.release(io);
+    }
+};
+
+fn endless(_: void, case: *shakedown.Case) !void {
+    const s = case.source;
+    const drop = gen.boolean(s);
+    var r: Endless = .{ .logger = undefined, .collect = .init(case.gpa), .own = gen.boolean(s) };
+    r.collect.takes = .fromMicroseconds(1);
+    r.logger = try .init(case.gpa, &.{&r.collect.sink}, .{ .max_record = .literal("1KiB"), .delivery = .{ .queued = .{ .capacity = .literal("1KiB"), .when_full = if (drop) .drop else .block } } });
+    // A drain that never ends reaches the step limit.
+    const sim = try case.sim(.{ .max_steps = 100_000 });
+    try expect.equal(shakedown.Sim.Outcome.finished, sim.run(Endless.main, .{ &r, sim.io() }));
+    try testing.expect(r.turns <= 2);
+    // Every record once and in order, or counted dropped, those logged beside the stop included.
+    var next: u64 = 0;
+    var rendered: u64 = 0;
+    for (r.collect.seen.items) |seen| {
+        if (!std.mem.eql(u8, seen.message, "r")) continue;
+        try testing.expect(seen.seq >= next);
+        next = seen.seq + 1;
+        rendered += 1;
+    }
+    try expect.equal(r.logged, rendered + r.dropped);
+    if (!drop) try expect.equal(@as(u64, 0), r.dropped);
+    try expect.equal(r.collect.seen.items.len, r.collect.flushed);
+}
+
+test "logger: stop ends within two turns of the drain while a task logs without end" {
+    try shakedown.check(testing.allocator, {}, endless, .{ .cases = 64, .seed = 0xe4d1e55 });
 }
 
 test "logger: std.log reaches the installed logger, and is counted before" {

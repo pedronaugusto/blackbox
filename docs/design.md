@@ -65,8 +65,9 @@ records to the sinks.
 
 A log call never fails: a sink's failure is counted in `status()` with its first error, written as a record
 to the other sinks, and the sink is tried again at the next record. A log call protects its write from
-cancellation, so a canceled task never leaves half a line; `drain` is canceled at its waits and renders
-what was queued before it returns.
+cancellation, so a canceled task never leaves half a line. `drain` sees a cancel between turns, records
+waiting or not, then takes one last turn, which marks it stopped as it takes the records. So it ends within
+two turns, each of no more than the queues held as it began, however much other tasks go on logging.
 
 The JSON Lines sink's file is open, failed or closed, one state. A failed open is tried again at each
 record; `deinit` closes for good, so a record that comes late fails and is counted, and never opens a
@@ -93,8 +94,9 @@ span ended twice is `aegis.assert.invariant` in every build. `blackbox.lint_rule
 
 Under shakedown's simulation, every schedule to a bound, and under real threads: every record is rendered
 exactly once per sink or counted as dropped, in each task's order, with the drain stopping anywhere, and
-none stranded or reordered when it stops beside a call or as it starts; freeing a logger renders what was
-queued first. The encoder round trips every field kind and cuts texts to prefixes at any limit; whatever
+none stranded or reordered when it stops beside a call or as it starts; a drain stopped while a task logs
+without end takes at most two more turns; freeing a logger renders what was queued first.
+The encoder round trips every field kind and cuts texts to prefixes at any limit; whatever
 bytes a field holds, the text and JSON Lines sinks write one line, and strand reads the JSON back with
 numbers and texts as written. The chronicle sink appends a turn as one batch and counts a journal's
 refusal.
