@@ -14,6 +14,13 @@ pub fn aligned(len: usize) usize {
     return std.mem.alignForward(usize, len, alignment);
 }
 
+/// The bytes of a ring asked to be `asked` long, for records of at most `longest`. Twice the longest
+/// at least: an empty ring then has room for any record wherever its end falls, since what is
+/// skipped before the end is shorter than the record that did not fit there.
+pub fn capacity(asked: usize, longest: usize) usize {
+    return @max(aligned(asked), 2 * aligned(longest));
+}
+
 /// Where a record goes: from `start` (after a skip from `tail` when the end of the ring is too
 /// short) to `end`.
 pub const Place = struct {
@@ -25,16 +32,16 @@ pub const Place = struct {
     skipped: bool,
 };
 
-/// Where a record of `len` bytes goes in a ring of `capacity` bytes read up to `head` and written
-/// up to `tail`; null when it does not fit now.
-pub fn place(capacity: usize, head: u64, tail: u64, len: usize) ?Place {
+/// Where a record of `len` bytes goes in a ring of `size` bytes read up to `head` and written up to
+/// `tail`; null when it does not fit now.
+pub fn place(size: usize, head: u64, tail: u64, len: usize) ?Place {
     const need = aligned(len);
-    if (need > capacity) return null;
-    const offset: usize = @intCast(tail % capacity);
-    const skip: usize = if (capacity - offset >= need) 0 else capacity - offset;
+    if (need > size) return null;
+    const offset: usize = @intCast(tail % size);
+    const skip: usize = if (size - offset >= need) 0 else size - offset;
     const start = tail + skip;
     const end = start + need;
-    if (end - head > capacity) return null;
+    if (end - head > size) return null;
     return .{ .start = start, .end = end, .offset = if (skip == 0) offset else 0, .skipped = skip != 0 };
 }
 
@@ -79,6 +86,18 @@ test "records stay whole across the ring's end" {
         read += 1;
     }
     try std.testing.expect(written > 10);
+}
+
+test "an empty ring takes a record of any length up to the longest, wherever its end falls" {
+    for ([_]usize{ 24, 48, 61, 64 }) |longest| {
+        const size = capacity(0, longest);
+        var at_offset: u64 = 0;
+        while (at_offset < size) : (at_offset += alignment) {
+            for (1..longest + 1) |len| try std.testing.expect(place(size, at_offset, at_offset, len) != null);
+        }
+    }
+    // A ring asked to be longer is as long as asked, to the alignment.
+    try expect.equal(@as(usize, 1000), capacity(995, 64));
 }
 
 test "a record longer than the ring never fits" {

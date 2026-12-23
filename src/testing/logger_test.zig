@@ -655,6 +655,27 @@ test "logger: a full queue drops and counts, and says so in a record of its own"
     ring.release(io);
 }
 
+test "logger: a ring rendered empty takes the longest record next, wherever the last one ended" {
+    const io = testing.io;
+    var c: Collect = .init(testing.allocator);
+    defer c.deinit();
+    var logger: Logger = try .init(testing.allocator, &.{&c.sink}, .{ .max_record = .literal("1KiB"), .delivery = .{ .queued = .{ .capacity = .literal("1KiB"), .when_full = .drop } } });
+    defer logger.deinit(io);
+    // The drain's state, set by hand: records queue, and `flush` renders them in one turn.
+    logger.core.state.store(.running, .seq_cst);
+    const ring = try logger.producer(io, testing.allocator, .literal("1KiB"));
+    const body: [2000]u8 = @splat('b');
+    for ([_]usize{ 300, 700, 2000, 10, 2000, 500, 2000 }) |len| {
+        logger.scoped(.t).info(io, "shared", .{ .body = body[0..len] });
+        ring.scoped(.t).info(io, "own", .{ .body = body[0..len] });
+        logger.flush(io);
+    }
+    try expect.equal(@as(u64, 0), logger.status().dropped.raw());
+    try expect.equal(@as(usize, 14), c.seen.items.len);
+    logger.core.state.store(.stopped, .seq_cst);
+    ring.release(io);
+}
+
 test "logger: a ring the drain left behind is rendered first, in order, once it stops" {
     const io = testing.io;
     var c: Collect = .init(testing.allocator);

@@ -38,7 +38,7 @@ pub const Options = struct {
 pub const Delivery = union(enum) { sync, queued: Queued };
 
 pub const Queued = struct {
-    /// The shared queue's bytes.
+    /// The shared queue's bytes: at least twice `max_record`, which a smaller one is rounded up to.
     capacity: aegis.units.Bytes(u32) = .literal("1MiB"),
     /// What a call does when its ring is full: wait for the drain, or drop the record and count it.
     when_full: enum { block, drop } = .block,
@@ -142,13 +142,13 @@ pub fn init(gpa: Allocator, sinks: []const *Sink, options: Options) error{OutOfM
     for (slots, sinks) |*slot, sink| slot.* = .{ .sink = .init(sink) };
     const scratch = try gpa.alloc(u8, options.max_record.raw());
     errdefer gpa.free(scratch);
-    const capacity: usize = switch (options.delivery) {
+    const queue_bytes: usize = switch (options.delivery) {
         .sync => 0,
-        .queued => |q| queue.aligned(@max(q.capacity.raw(), options.max_record.raw())),
+        .queued => |q| queue.capacity(q.capacity.raw(), options.max_record.raw()),
     };
-    const ring = try gpa.alloc(u8, capacity);
+    const ring = try gpa.alloc(u8, queue_bytes);
     errdefer gpa.free(ring);
-    const local = try gpa.alloc(u8, capacity);
+    const local = try gpa.alloc(u8, queue_bytes);
     errdefer gpa.free(local);
     // The shared queue is always a source of the drain's turns.
     var sources: std.ArrayList(Source) = try .initCapacity(gpa, 1);
@@ -185,10 +185,10 @@ pub fn setLevel(core: *Core, level: Level) void {
     core.level.store(level, .monotonic);
 }
 
-/// A ring of a task's own, of `capacity` bytes (at least `max_record`), which the drain reads with no
-/// lock.
+/// A ring of a task's own, of `capacity` bytes (at least twice `max_record`, which a smaller one is
+/// rounded up to), which the drain reads with no lock.
 pub fn addRing(core: *Core, io: Io, gpa: Allocator, capacity: aegis.units.Bytes(u32)) error{OutOfMemory}!*Ring {
-    const r = try Ring.create(core, gpa, queue.aligned(@max(capacity.raw(), core.options.max_record.raw())));
+    const r = try Ring.create(core, gpa, queue.capacity(capacity.raw(), core.options.max_record.raw()));
     errdefer r.destroy();
     // Room for the drain's view of it is made before the drain can see it.
     var consumer = core.consumer.acquireUncancelable(io);

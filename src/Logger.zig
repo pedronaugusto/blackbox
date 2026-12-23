@@ -75,9 +75,9 @@ pub fn setLevel(logger: *Logger, level: Level) void {
     logger.core.setLevel(level);
 }
 
-/// A ring of the calling task's own, of `capacity` bytes (at least `max_record`), which the drain
-/// reads with no lock. The task logs through it and hands it on as it hands on a span; `release`
-/// gives it back.
+/// A ring of the calling task's own, of `capacity` bytes (at least twice `max_record`, which a
+/// smaller one is rounded up to), which the drain reads with no lock. The task logs through it and
+/// hands it on as it hands on a span; `release` gives it back.
 pub fn producer(logger: *Logger, io: Io, gpa: Allocator, capacity: aegis.units.Bytes(u32)) error{OutOfMemory}!Producer {
     return .{ .ring = try logger.core.addRing(io, gpa, capacity) };
 }

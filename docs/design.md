@@ -49,9 +49,10 @@ records to the sinks.
   program that wants the task to itself runs `drain` with `io.concurrent` and ends it before `deinit`,
   which asserts that it did. Under `.sync`, `start` does nothing.
 - **The shared queue** is a ring under a lock taken through the `Io`, with a condition the drain waits on
-  when it is empty and a producer when it is full. A full queue blocks the caller (cancelable) or drops the
-  record, by option; drops are counted and written as a record of their own when there is room, so a gap
-  says so.
+  when it is empty and a producer when it is full. It holds twice `max_record` at least, as a producer's
+  ring does, so an empty one has room for any record wherever its end falls. A full queue blocks the
+  caller, a cancel of it waiting until the call returns, or drops the record, by option; drops are
+  counted and written as a record of their own when there is room, so a gap says so.
 - **A producer's own ring** (`logger.producer`) is single-producer and lock-free; the task that made it
   logs through it and passes it where it goes. The drain merges the rings and the shared queue by
   timestamp each turn, so each producer's order is kept.
