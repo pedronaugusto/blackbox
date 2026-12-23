@@ -21,7 +21,7 @@ const CallTag = struct {};
 const Calls = aegis.units.Count(CallTag, u32);
 
 var installed: aegis.Atomic(?*Logger) = .init(null);
-/// The calls that hold the installed logger, or are finding out that there is none.
+/// The calls that hold the installed logger, or are about to see that there is none.
 var calls: aegis.Atomic(Calls) = .init(.fromRaw(0));
 
 /// Routes `std.log` to `logger`, once no call holds one installed before it.

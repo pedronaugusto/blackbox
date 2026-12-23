@@ -29,14 +29,14 @@ All notable changes to blackbox are documented here. The format follows
 - A record written to a `JsonlSink` after its file was closed fails and is counted, where it opened the file again and left it open.
 - A `[N]u8` field given by value, or an optional one, is written with the array's own bytes.
 - A field or a `std.log` argument that holds a secret is refused at compile time however deep it holds it, and through an error union. The check looks at each type once, so an argument that reaches many types compiles.
-- A record never takes more than `max_record` bytes: the fields that do not fit with every text cut are left out, and the record counts as cut.
-- A queue or a producer's ring that has been rendered empty takes any record up to `max_record`: each holds at least twice that, and a smaller `capacity` is rounded up. One under it could wait, or drop, with nothing queued.
+- A record never takes more than `max_record` bytes: the fields that do not fit with every text cut are left out, and the record counts as cut. A span's fields past its buffer are held to the same.
+- A queue or a producer's ring that has been rendered empty takes any record up to `max_record`: each holds at least twice that, and a smaller `capacity` is rounded up.
 - A sink that takes records but fails to hand them on (a full disk, a journal that refuses appends) is reported to the other sinks once for each run of failures.
-- The report of a sink whose flush failed is flushed too, in the sinks before it as in those after, so a `ChronicleSink` holds no record when its logger is freed. Its `deinit` could panic after a later sink failed on the last record.
+- The report of a sink whose flush failed is flushed too, in the sinks before it as in those after, so a `ChronicleSink` holds no record when its logger is freed.
 - `std_log.uninstall` returns once no `std.log` call on any thread holds the logger, so `deinit` can follow it while libraries' threads go on logging. `install` waits so for the logger installed before it.
-- A record logged through a span passes or fails its scope's own floor in `log_scope_levels`, as one logged through the scope does. It was held to `log_level` whatever the scope's floor.
+- A record logged through a span passes or fails its scope's own floor in `log_scope_levels`, as one logged through the scope does.
 - A text or JSON Lines record whose write fails leaves no part of its line in the writer's buffer, and one longer than the buffer that breaks off on its way out is ended before the next, so every record that is not counted as failed is a line of its own.
-- A `JsonlSink` on a file appends to it as it is at each hand-off, under the file's advisory lock: sinks of several programs on one file keep each other's records, and a file truncated by another program goes on from its new end. It wrote on from the position it opened at.
+- A `JsonlSink` on a file appends to it as it is at each hand-off, under the file's advisory lock where one can be had: sinks of several programs on one file keep each other's records, and a file truncated by another program goes on from its new end.
 
 ## [0.1.1] - 2026-12-21
 

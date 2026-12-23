@@ -78,6 +78,9 @@ test "text sink: records on a disk that fills are whole lines once there is room
     var n: usize = 0;
     while (it.next()) |line| : (n += 1) {
         try expect.equal(@as(usize, 1), std.mem.count(u8, line, " INFO  app: "));
+        // Its time from the first byte on, with nothing of another's before it.
+        try expect.equal(@as(u8, '-'), line[4]);
+        try expect.equal(@as(usize, 2), std.mem.count(u8, line[0..std.mem.find(u8, line, " INFO ").?], "-"));
         if (std.mem.endsWith(u8, line, " app: after ok=true")) break;
     }
     // Those the buffer held, then the one after.
