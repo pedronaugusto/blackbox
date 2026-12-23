@@ -36,6 +36,7 @@ All notable changes to blackbox are documented here. The format follows
 - `std_log.uninstall` returns once no `std.log` call on any thread holds the logger, so `deinit` can follow it while libraries' threads go on logging. `install` waits so for the logger installed before it.
 - A record logged through a span passes or fails its scope's own floor in `log_scope_levels`, as one logged through the scope does. It was held to `log_level` whatever the scope's floor.
 - A text or JSON Lines record whose write fails leaves no part of its line in the writer's buffer, and one longer than the buffer that breaks off on its way out is ended before the next, so every record that is not counted as failed is a line of its own.
+- A `JsonlSink` on a file appends to it as it is at each hand-off, under the file's advisory lock: sinks of several programs on one file keep each other's records, and a file truncated by another program goes on from its new end. It wrote on from the position it opened at.
 
 ## [0.1.1] - 2026-12-21
 

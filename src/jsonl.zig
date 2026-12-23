@@ -11,7 +11,10 @@
 //! members is written beside it, as `slog` does: a reader keeps one of the two.
 //!
 //! The sink writes to any `*Io.Writer`, or to a file it opens and appends to, which `reopen` opens
-//! again by its path: logrotate's convention, where the file is renamed and the program told.
+//! again by its path: logrotate's convention, where the file is renamed and the program told. Each time
+//! the sink hands on what its buffer holds, that goes to where the file ends then, under the file's
+//! advisory lock: sinks of several programs may append to one file, and a file cut short goes on from
+//! its new end. A record longer than the buffer goes out in parts, and another sink's may come between.
 const std = @import("std");
 const aegis = @import("aegis");
 const almanac = @import("almanac");
@@ -60,7 +63,7 @@ pub const JsonlSink = struct {
         };
     };
 
-    /// The file the sink has open, which it owns and closes, and the writer at its end.
+    /// The file the sink has open, which it owns and closes, and the writer that appends to it.
     pub const Opened = struct {
         file: aegis.own.File,
         writer: Io.File.Writer,
@@ -190,13 +193,33 @@ fn closeFile(o: *JsonlSink.Opened, io: Io) Io.Writer.Error!void {
     return o.writer.interface.flush();
 }
 
-/// The file at `path`, created if it is not there, owned, with a writer at its end.
+/// The file at `path`, created if it is not there, owned, with a writer that appends to it.
 fn append(io: Io, dir: Io.Dir, path: []const u8, buffer: []u8) JsonlSink.OpenError!JsonlSink.Opened {
     const file = try dir.createFile(io, path, .{ .truncate = false });
     errdefer file.close(io);
     var w = file.writer(io, buffer);
     try w.seekToUnbuffered(try file.length(io));
+    w.interface.vtable = &.{ .drain = drainAtEnd };
     return .{ .file = .init(file), .writer = w };
+}
+
+/// `Io.File.Writer.drain` at the file's end as it is now, whoever wrote there or cut it short. The
+/// file's lock keeps every other sink out from finding the end to writing at it.
+fn drainAtEnd(io_w: *Io.Writer, data: []const []const u8, splat: usize) Io.Writer.Error!usize {
+    const w: *Io.File.Writer = @alignCast(@fieldParentPtr("interface", io_w));
+    switch (w.mode) {
+        .positional, .positional_simple => {},
+        // A pipe or a terminal has no positions: what is written comes after what was.
+        .streaming, .streaming_simple, .failure => return Io.File.Writer.drain(io_w, data, splat),
+    }
+    const locked = if (w.file.lock(w.io, .exclusive)) |_| true else |err| switch (err) {
+        // Where files have no locks the end is still found anew.
+        error.FileLocksUnsupported => false,
+        else => return error.WriteFailed,
+    };
+    defer if (locked) w.file.unlock(w.io);
+    w.pos = w.file.length(w.io) catch return error.WriteFailed;
+    return Io.File.Writer.drain(io_w, data, splat);
 }
 
 /// A record as the line `render` writes.

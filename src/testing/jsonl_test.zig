@@ -263,6 +263,40 @@ fn linesOf(dir: std.Io.Dir, path: []const u8) !usize {
     return std.mem.count(u8, text, "\n");
 }
 
+test "jsonl: two sinks on one file each append after the other, and after the file is cut short" {
+    const io = testing.io;
+    const gpa = testing.allocator;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buffers: [2][512]u8 = undefined;
+    var first: JsonlSink = try .open(io, tmp.dir, "app.jsonl", &buffers[0], .{});
+    defer first.deinit(io);
+    var second: JsonlSink = try .open(io, tmp.dir, "app.jsonl", &buffers[1], .{});
+    defer second.deinit(io);
+    var one: blackbox.Logger = try .init(gpa, &.{&first.sink}, .{});
+    defer one.deinit(io);
+    var two: blackbox.Logger = try .init(gpa, &.{&second.sink}, .{});
+    defer two.deinit(io);
+    // Each round is two records of each, in turn; the file is cut to nothing after the first.
+    for (0..2) |_| {
+        for (0..4) |n| {
+            const logger = if (n % 2 == 0) &one else &two;
+            logger.scoped(.app).info(io, "shared", .{ .n = n });
+        }
+        const text = try tmp.dir.readFileAlloc(io, "app.jsonl", gpa, .limited(4096));
+        defer gpa.free(text);
+        var lines = std.mem.splitScalar(u8, text, '\n');
+        for (0..4) |n| {
+            const parsed = try strand.json.parseStdValue(gpa, lines.next().?, .{}, .{});
+            defer parsed.deinit();
+            try expect.equal(@as(i64, @intCast(n)), parsed.value.object.get("n").?.integer);
+        }
+        try testing.expectEqualStrings("", lines.rest());
+        const cut = try tmp.dir.createFile(io, "app.jsonl", .{});
+        cut.close(io);
+    }
+}
+
 test "jsonl: flush hands the file what the sink holds, and deinit writes what is left and closes" {
     const io = testing.io;
     var tmp = testing.tmpDir(.{});

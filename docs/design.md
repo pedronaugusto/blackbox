@@ -77,7 +77,9 @@ two turns, each of no more than the queues held as it began, however much other 
 
 The JSON Lines sink's file is open, failed or closed, one state. A failed open is tried again at each
 record; `deinit` closes for good, so a record that comes late fails and is counted, and never opens a
-file nobody would close. `flush` is where a program reads a write's error.
+file nobody would close. `flush` is where a program reads a write's error. Each hand-off takes the
+file's advisory lock, finds its end and writes there, since `std.Io` opens no file in append mode: three
+calls more a flush, and no writer of the file, another process's sink included, writes over another's.
 
 ## Modules
 

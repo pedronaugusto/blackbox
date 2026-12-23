@@ -108,7 +108,8 @@ JSON object on one line, in the shape Go's `slog` JSON handler writes: `time`, `
 `msg`, the fields as members, then `trace` and `span`. Whatever bytes a field holds, the line is
 JSON (bytes that are not UTF-8 become U+FFFD), and a text the record's limit cut ends in `…`. The
 sink writes to any `*std.Io.Writer`, or appends to a file it opens again on `reopen`, for
-logrotate's rename-and-signal convention. `flush` hands on what the sink holds and returns the
+logrotate's rename-and-signal convention. It writes at the file's end as it is each time, under the
+file's advisory lock, so several programs may append to one file. `flush` hands on what the sink holds and returns the
 write's error; `deinit` writes what is left as best it can and closes the file, and a record that
 comes after fails and is counted:
 
