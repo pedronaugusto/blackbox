@@ -31,6 +31,7 @@ All notable changes to blackbox are documented here. The format follows
 - A queue or a producer's ring that has been rendered empty takes any record up to `max_record`: each holds at least twice that, and a smaller `capacity` is rounded up. One under it could wait, or drop, with nothing queued.
 - A sink that takes records but fails to hand them on (a full disk, a journal that refuses appends) is reported to the other sinks once for each run of failures.
 - The report of a sink whose flush failed is flushed too, in the sinks before it as in those after, so a `ChronicleSink` holds no record when its logger is freed. Its `deinit` could panic after a later sink failed on the last record.
+- `std_log.uninstall` returns once no `std.log` call on any thread holds the logger, so `deinit` can follow it while libraries' threads go on logging. `install` waits so for the logger installed before it.
 
 ## [0.1.1] - 2026-12-21
 

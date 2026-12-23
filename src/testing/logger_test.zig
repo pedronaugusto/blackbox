@@ -28,6 +28,8 @@ const Collect = struct {
     flushes: usize = 0,
     /// How long it takes over a record, if any time.
     takes: ?Io.Duration = null,
+    /// Set when it is given a record, if anything waits for one.
+    given: ?*Io.Event = null,
 
     const Seen = struct { task: u64, seq: u64, level: blackbox.Level, message: []const u8, span: ?u64, trace: ?u128 };
     const vtable: blackbox.Sink.VTable = .{ .write = write, .flush = flush };
@@ -43,6 +45,7 @@ const Collect = struct {
 
     fn write(sink: *blackbox.Sink, io: Io, record: *const blackbox.Record) blackbox.Sink.WriteError!void {
         const c: *Collect = @alignCast(@fieldParentPtr("sink", sink));
+        if (c.given) |event| event.set(io);
         if (c.takes) |d| io.sleep(d, .awake) catch {};
         if (c.failing) return error.WriteFailed;
         var seen: Seen = .{ .task = 0, .seq = 0, .level = record.level, .message = record.message(), .span = if (record.span) |s| s.raw() else null, .trace = if (record.trace) |t| t.raw() else null };
@@ -447,6 +450,31 @@ test "logger: std.log reaches the installed logger, and is counted before" {
     try expect.equal(@as(usize, 1), c.seen.items.len);
     try testing.expectEqualStrings("opened file in 3ms", c.seen.items[0].message);
     try testing.expect(std.mem.find(u8, c.text(), " INFO  lib: opened file in 3ms\n") != null);
+}
+
+fn logOnce() void {
+    blackbox.std_log.logFn(.info, .lib, "from a library's thread", .{});
+}
+
+test "logger: uninstall waits for the std.log calls that hold the logger" {
+    const io = testing.io;
+    var given: Io.Event = .unset;
+    var c: Collect = .init(testing.allocator);
+    defer c.deinit();
+    c.given = &given;
+    c.takes = .fromMilliseconds(50);
+    var logger: Logger = try .init(testing.allocator, &.{&c.sink}, .{});
+    blackbox.std_log.install(&logger);
+    var logging = try io.concurrent(logOnce, .{});
+    given.waitUncancelable(io);
+    // The other task's call is in the sink: it ends before the logger is let go.
+    blackbox.std_log.uninstall();
+    const seen = c.seen.items.len;
+    const flushed = c.flushed;
+    logging.await(io);
+    logger.deinit(io);
+    try expect.equal(@as(usize, 1), seen);
+    try expect.equal(@as(usize, 1), flushed);
 }
 
 /// One simulated run: tasks logging through the shared queue or rings of their own, the drain

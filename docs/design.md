@@ -84,6 +84,7 @@ first ask and kept with the instance. strand and chronicle are lazy dependencies
 ask for, so a program on `blackbox` alone fetches neither. The build takes no options: every project
 reaching blackbox builds the same one. The `std.log` backend is reached through one atomic
 pointer the program sets with `install`; before it, a record goes to std's default log and is counted.
+`uninstall` waits for the calls that hold the logger, on whatever thread, so the logger can be freed next.
 
 ## Safety
 
