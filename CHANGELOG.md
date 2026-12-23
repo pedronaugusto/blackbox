@@ -27,6 +27,7 @@ All notable changes to blackbox are documented here. The format follows
 - A record written to a `JsonlSink` after its file was closed fails and is counted, where it opened the file again and left it open.
 - A `[N]u8` field given by value, or an optional one, is written with the array's own bytes.
 - A field or a `std.log` argument that holds a secret is refused at compile time however deep it holds it, and through an error union. The check looks at each type once, so an argument that reaches many types compiles.
+- A record never takes more than `max_record` bytes: the fields that do not fit with every text cut are left out, and the record counts as cut.
 
 ## [0.1.1] - 2026-12-21
 

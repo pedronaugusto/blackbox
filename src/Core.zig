@@ -30,7 +30,8 @@ const queue = @import("queue.zig");
 pub const Options = struct {
     level: Level = .info,
     delivery: Delivery = .sync,
-    /// A record's most bytes; longer texts are cut, and marked as cut. At least 1 KiB.
+    /// A record's most bytes: longer texts are cut, and fields that do not fit even so left out, the
+    /// record counted as cut. At least 1 KiB.
     max_record: aegis.units.Bytes(u32) = .literal("16KiB"),
 };
 
@@ -51,7 +52,7 @@ pub const Records = aegis.units.Count(RecordTag, u64);
 pub const Status = struct {
     /// Records dropped because a ring was full (`when_full = .drop`).
     dropped: Records,
-    /// Records with a text cut at `max_record`.
+    /// Records with a text cut, or a field left out, at `max_record`.
     cut: Records,
     /// Records logged through `std.log` before a core was installed.
     before_install: Records,
@@ -301,7 +302,7 @@ pub fn Encoded(comptime Fields: type) type {
         }
 
         /// Writes it into `dest` (`len` bytes at least); returns the bytes used and whether a text
-        /// was cut.
+        /// was cut or a field left out.
         pub fn write(e: *const @This(), dest: []u8) struct { used: usize, cut: bool } {
             const p = encode.put(dest[Record.header_bytes..], e.fields, e.measure, e.limit);
             const used = Record.header_bytes + p.used;

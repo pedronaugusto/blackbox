@@ -119,6 +119,36 @@ test "logger: a text past max_record is cut, marked and counted" {
     try testing.expect(std.mem.endsWith(u8, c.text(), "x\"…\n"));
 }
 
+/// `n` fields of a number each.
+fn Numbers(comptime n: usize) type {
+    @setEvalBranchQuota(100_000);
+    var names: [n][]const u8 = undefined;
+    for (&names, 0..) |*name, i| name.* = std.fmt.comptimePrint("n{d}", .{i});
+    return @Struct(.auto, null, &names, &@splat(u64), &@splat(.{}));
+}
+
+test "logger: a call with more fields than max_record holds leaves out the last ones, and counts it" {
+    const io = testing.io;
+    var numbers: Numbers(60) = undefined;
+    inline for (@typeInfo(Numbers(60)).@"struct".field_names, 0..) |name, i| @field(numbers, name) = i;
+    for ([_]Logger.Delivery{ .sync, .{ .queued = .{ .capacity = .literal("1KiB"), .when_full = .drop } } }) |to| {
+        var c: Collect = .init(testing.allocator);
+        defer c.deinit();
+        var logger: Logger = try .init(testing.allocator, &.{&c.sink}, .{ .max_record = .literal("1KiB"), .delivery = to });
+        defer logger.deinit(io);
+        // The drain's state, set by hand: the record queues, and `flush` renders it.
+        if (to == .queued) logger.core.state.store(.running, .seq_cst);
+        logger.scoped(.app).info(io, "statistics", numbers);
+        logger.flush(io);
+        logger.core.state.store(.stopped, .seq_cst);
+        try expect.equal(@as(usize, 1), c.seen.items.len);
+        try expect.equal(@as(u64, 1), logger.status().cut.raw());
+        try expect.equal(@as(u64, 0), logger.status().dropped.raw());
+        try testing.expect(std.mem.find(u8, c.text(), " n0=0 n1=1 ") != null);
+        try testing.expect(std.mem.find(u8, c.text(), " n59=") == null);
+    }
+}
+
 test "logger: spans carry their ids, late fields, a duration and their parent" {
     const io = testing.io;
     var c: Collect = .init(testing.allocator);

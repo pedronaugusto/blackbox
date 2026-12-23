@@ -34,7 +34,7 @@ fn roundTrip(_: void, case: *shakedown.Case) !void {
     const whole = m.size(std.math.maxInt(usize));
     const limit = gen.intRange(s, usize, m.fixed, whole + 8);
     const size = m.size(limit);
-    try testing.expect(size <= @max(limit, m.fixed));
+    try testing.expect(size <= limit);
     const buffer = try gpa.alloc(u8, size);
     const p = encode.put(buffer, fields, &m, limit);
     try testing.expect(p.used <= size);

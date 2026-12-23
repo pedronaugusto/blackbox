@@ -2,8 +2,9 @@
 //! into a record. Each field is its name (the address and length of the name the compiler made),
 //! a kind and its value; strings and `format` output are copied in, since what they borrow may not
 //! outlive the call. Encoding takes two passes over the values: `measure` finds each text's full
-//! length, `put` writes them, cutting texts in order once a record's limit is reached, so a
-//! record's size is known before it is written into a queue.
+//! length, `put` writes them, cutting texts in order once a record's limit is reached and leaving
+//! out the fields that no longer fit even so, so a record's size is known before it is written into
+//! a queue and is never past the limit.
 //!
 //! A secret is refused at compile time: aegis's `Secret(T)`, `SecretBytes`, and any type holding
 //! one, named by the field's path.
@@ -137,15 +138,30 @@ pub fn Measure(comptime Fields: type) type {
     return struct {
         /// Every byte that is not a text's own bytes.
         fixed: usize = 0,
+        /// Each field's share of `fixed`.
+        shares: [count]usize = @splat(0),
         /// Each field's text length in full; zero for a field that is no text.
         texts: [count]usize = @splat(0),
 
+        /// The leading fields that fit within `limit` with their texts cut to nothing, and the
+        /// bytes they take so.
+        pub fn kept(m: *const @This(), limit: usize) struct { count: u16, fixed: usize } {
+            if (m.fixed <= limit) return .{ .count = count, .fixed = m.fixed };
+            var fixed: usize = 0;
+            for (m.shares, 0..) |share, i| {
+                if (share > limit - fixed) return .{ .count = @intCast(i), .fixed = fixed };
+                fixed += share;
+            }
+            return .{ .count = count, .fixed = fixed };
+        }
+
         /// The bytes the fields take within `limit`: in full if they fit, else with their texts
-        /// cut in order.
+        /// cut in order, and those that do not fit even so left out.
         pub fn size(m: *const @This(), limit: usize) usize {
-            var total = m.fixed;
-            var room = limit -| m.fixed;
-            for (m.texts) |t| {
+            const k = m.kept(limit);
+            var total = k.fixed;
+            var room = limit - k.fixed;
+            for (m.texts[0..k.count]) |t| {
                 const take = @min(t, room);
                 total += take;
                 room -= take;
@@ -162,14 +178,14 @@ pub fn measure(fields: anytype) Measure(@TypeOf(fields)) {
     var m: Measure(Fields) = .{};
     inline for (@typeInfo(Fields).@"struct".field_names, 0..) |name, i| {
         const v = normal(@field(fields, name));
-        m.fixed += name_bytes;
-        switch (valueBytes(v)) {
-            .fixed => |n| m.fixed += n,
-            .text => |n| {
-                m.fixed += text_header;
+        m.shares[i] = name_bytes + switch (valueBytes(v)) {
+            .fixed => |n| n,
+            .text => |n| blk: {
                 m.texts[i] = n;
+                break :blk text_header;
             },
-        }
+        };
+        m.fixed += m.shares[i];
     }
     return m;
 }
@@ -233,24 +249,25 @@ pub const Put = struct {
     used: usize,
     /// Fields written.
     count: u16,
-    /// Whether a text was cut.
+    /// Whether a text was cut, or a field left out.
     cut: bool,
 };
 
 /// Writes `fields` into `dest`, which holds at least `m.size(limit)` bytes, cutting texts in order
-/// past `limit`.
+/// past `limit` and leaving out the fields past those `m.kept(limit)` keeps.
 pub fn put(dest: []u8, fields: anytype, m: *const Measure(@TypeOf(fields)), limit: usize) Put {
+    const k = m.kept(limit);
     var at: usize = 0;
-    var room = limit -| m.fixed;
-    var cut = false;
-    inline for (@typeInfo(@TypeOf(fields)).@"struct".field_names, 0..) |name, i| {
+    var room = limit - k.fixed;
+    var cut = k.count < m.texts.len;
+    inline for (@typeInfo(@TypeOf(fields)).@"struct".field_names, 0..) |name, i| if (i < k.count) {
         const allot = @min(m.texts[i], room);
         room -= allot;
         const r = putField(dest[at..], name, normal(@field(fields, name)), allot);
         at += r.used;
         cut = cut or r.cut;
-    }
-    return .{ .used = at, .count = @typeInfo(@TypeOf(fields)).@"struct".field_names.len, .cut = cut };
+    };
+    return .{ .used = at, .count = k.count, .cut = cut };
 }
 
 const Written = struct { used: usize, cut: bool };
@@ -482,6 +499,26 @@ test "a formatted value past the limit is cut and marked" {
     const took = it.next().?.value.text;
     try testing.expectEqualStrings("1ms", took.bytes);
     try testing.expect(took.cut);
+}
+
+test "fields that do not fit the limit are left out, and the rest marked cut" {
+    var buffer: [256]u8 = undefined;
+    const fields = .{ .a = @as(u64, 1), .b = "bb", .c = @as(u64, 3), .d = true };
+    const m = measure(fields);
+    try expect.equal(m.fixed, m.shares[0] + m.shares[1] + m.shares[2] + m.shares[3]);
+    for (0..m.fixed + 3) |limit| {
+        const size = m.size(limit);
+        try testing.expect(size <= limit);
+        const r = put(buffer[0..size], fields, &m, limit);
+        try expect.equal(size, r.used);
+        try expect.equal(limit < m.fixed + 2, r.cut);
+        // The leading ones, each whole but for its text.
+        var it: Iterator = .{ .bytes = buffer[0..r.used], .left = r.count };
+        for (0..r.count) |i| try testing.expectEqualStrings(&.{"abcd"[i]}, it.next().?.name);
+        try expect.equal(@as(?Field, null), it.next());
+        try expect.equal(limit >= m.fixed, r.count == 4);
+    }
+    try expect.equal(@as(u16, 1), put(&buffer, fields, &m, m.shares[0] + m.shares[1] - 1).count);
 }
 
 test "an instant of the wall clock is written as RFC 3339" {

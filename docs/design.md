@@ -28,7 +28,7 @@ Out, by decision:
 static `Site`: level, scope, message, field names and kinds, and an encoder generated for the field
 struct's type. A record is the site's pointer, a wall-clock timestamp, the span ids and the field values
 packed into a small binary form; strings and `format` output are copied in, cut past `max_record` (16
-KiB) and marked as cut. Nothing is formatted to text at the call when queued, and a record is encoded once
+KiB) and marked as cut, and a field that does not fit even so is left out. Nothing is formatted to text at the call when queued, and a record is encoded once
 however many sinks render it. A record below its scope's floor is not compiled; the floors are std's own
 (`std_options.log_level`, `log_scope_levels`), with std's `debug` admitting `trace`.
 
