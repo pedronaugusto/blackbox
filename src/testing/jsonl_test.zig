@@ -297,6 +297,80 @@ test "jsonl: two sinks on one file each append after the other, and after the fi
     }
 }
 
+/// Writes the file at `path` as a program that ended part way through a record leaves it.
+fn writeCutOff(dir: std.Io.Dir, path: []const u8) !void {
+    try dir.writeFile(testing.io, .{ .sub_path = path, .data = "{\"before\":true}\n" ++ cut_off });
+}
+
+const cut_off = "{\"time\":\"2026-11-17T16:3";
+
+/// Expects the file at `path` to be what `writeCutOff` wrote, that line ended, then one record of each of
+/// `messages`, a line each and nothing between.
+fn expectAfterCutOff(dir: std.Io.Dir, path: []const u8, messages: []const []const u8) !void {
+    const gpa = testing.allocator;
+    const text = try dir.readFileAlloc(testing.io, path, gpa, .limited(4096));
+    defer gpa.free(text);
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    try testing.expectEqualStrings("{\"before\":true}", lines.next().?);
+    try testing.expectEqualStrings(cut_off, lines.next().?);
+    for (messages) |message| {
+        const parsed = try strand.json.parseStdValue(gpa, lines.next() orelse return error.TestUnexpectedResult, .{}, .{});
+        defer parsed.deinit();
+        try testing.expectEqualStrings(message, parsed.value.object.get("msg").?.string);
+    }
+    try testing.expectEqualStrings("", lines.rest());
+}
+
+test "jsonl: a file whose last line is unfinished gets a line break before the first record, once, at open and at reopen" {
+    const io = testing.io;
+    const gpa = testing.allocator;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try writeCutOff(tmp.dir, "app.jsonl");
+    var buffers: [2][512]u8 = undefined;
+    var first: JsonlSink = try .open(io, tmp.dir, "app.jsonl", &buffers[0], .{});
+    defer first.deinit(io);
+    // Open on the unfinished line too, and ended by the time it writes.
+    var second: JsonlSink = try .open(io, tmp.dir, "app.jsonl", &buffers[1], .{});
+    defer second.deinit(io);
+    var one: blackbox.Logger = try .init(gpa, &.{&first.sink}, .{});
+    defer one.deinit(io);
+    var two: blackbox.Logger = try .init(gpa, &.{&second.sink}, .{});
+    defer two.deinit(io);
+    one.scoped(.app).info(io, "one", .{});
+    two.scoped(.app).info(io, "two", .{});
+    one.scoped(.app).info(io, "three", .{});
+    try expectAfterCutOff(tmp.dir, "app.jsonl", &.{ "one", "two", "three" });
+
+    try tmp.dir.rename("app.jsonl", tmp.dir, "app.jsonl.1", io);
+    try writeCutOff(tmp.dir, "app.jsonl");
+    first.reopen();
+    one.scoped(.app).info(io, "four", .{});
+    one.scoped(.app).info(io, "five", .{});
+    try expectAfterCutOff(tmp.dir, "app.jsonl", &.{ "four", "five" });
+}
+
+test "jsonl: a file that may be written but not read is appended to after a line break" {
+    const Permissions = std.Io.File.Permissions;
+    if (!@hasDecl(Permissions, "fromMode")) return error.SkipZigTest;
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try writeCutOff(tmp.dir, "app.jsonl");
+    const file = try tmp.dir.openFile(io, "app.jsonl", .{});
+    defer file.close(io);
+    try file.setPermissions(io, .fromMode(0o200));
+    var buffer: [512]u8 = undefined;
+    var sink: JsonlSink = try .open(io, tmp.dir, "app.jsonl", &buffer, .{});
+    defer sink.deinit(io);
+    var logger: blackbox.Logger = try .init(testing.allocator, &.{&sink.sink}, .{});
+    defer logger.deinit(io);
+    logger.scoped(.app).info(io, "one", .{});
+    logger.scoped(.app).info(io, "two", .{});
+    try file.setPermissions(io, .default_file);
+    try expectAfterCutOff(tmp.dir, "app.jsonl", &.{ "one", "two" });
+}
+
 test "jsonl: flush hands the file what the sink holds, and deinit writes what is left and closes" {
     const io = testing.io;
     var tmp = testing.tmpDir(.{});

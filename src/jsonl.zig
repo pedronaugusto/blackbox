@@ -14,8 +14,10 @@
 //! again by its path: logrotate's convention, where the file is renamed and the program told. Each time
 //! the sink hands on what its buffer holds, that goes to where the file ends then, under the file's
 //! advisory lock where one can be had: sinks of several programs may append to one file, and a file cut
-//! short goes on from its new end. A record longer than the buffer goes out in parts, and another sink's
-//! may come between.
+//! short goes on from its new end. A file whose last line is unfinished when the sink opens it, as a program
+//! that ended part way through a write leaves it, gets a line break first, so the sink's first record is a
+//! line of its own; one the sink may write but not read gets it whatever its last line. A record longer than
+//! the buffer goes out in parts, and another sink's may come between.
 const std = @import("std");
 const aegis = @import("aegis");
 const almanac = @import("almanac");
@@ -68,6 +70,9 @@ pub const JsonlSink = struct {
     pub const Opened = struct {
         file: aegis.own.File,
         writer: Io.File.Writer,
+        /// Private: whether the file held something when it was opened and the sink has handed it nothing
+        /// yet, so its last line may be unfinished. The first hand-off looks, under the file's lock.
+        joins: bool,
     };
 
     /// What opening the file fails with.
@@ -171,16 +176,13 @@ pub const JsonlSink = struct {
                     .failed => {},
                     .open => |*o| if (asked) closeFile(o, io) else return &o.writer.interface,
                 };
-                // What the old file took may end part way through a line, and the path may name it still.
-                flushed catch {
-                    self.lines.torn = true;
-                };
                 const opened = append(io, f.dir.get(), f.path, f.buffer) catch |err| {
                     f.state = .{ .failed = err };
                     return error.WriteFailed;
                 };
-                // A new file has no line that broke off.
-                if (opened.writer.pos == 0) self.lines.torn = false;
+                // A line that broke off is the old file's. Where the path names that one still, the first
+                // hand-off sees how it ends, as it does for any file.
+                self.lines.torn = false;
                 f.state = .{ .open = opened };
                 try flushed;
                 return &f.state.open.writer.interface;
@@ -197,12 +199,34 @@ fn closeFile(o: *JsonlSink.Opened, io: Io) Io.Writer.Error!void {
 
 /// The file at `path`, created if it is not there, owned, with a writer that appends to it.
 fn append(io: Io, dir: Io.Dir, path: []const u8, buffer: []u8) JsonlSink.OpenError!JsonlSink.Opened {
-    const file = try dir.createFile(io, path, .{ .truncate = false });
+    var file = try dir.createFile(io, path, .{ .truncate = false });
     errdefer file.close(io);
+    const joins = try file.length(io) != 0;
+    if (joins) if (try openReadable(io, dir, path)) |readable| {
+        file.close(io);
+        file = readable;
+    };
     var w = file.writer(io, buffer);
     try w.seekToUnbuffered(try file.length(io));
     w.interface.vtable = &.{ .drain = drainAtEnd };
-    return .{ .file = .init(file), .writer = w };
+    return .{ .file = .init(file), .writer = w, .joins = joins };
+}
+
+/// The file at `path` open to be read as well as written, or null where it cannot be, or is no regular
+/// file: a pipe open both ways never tells its writer that the reader went.
+fn openReadable(io: Io, dir: Io.Dir, path: []const u8) Io.Cancelable!?Io.File {
+    const file = dir.createFile(io, path, .{ .read = true, .truncate = false }) catch |err| switch (err) {
+        error.Canceled => |e| return e,
+        else => return null,
+    };
+    errdefer file.close(io);
+    const kind: Io.File.Kind = if (file.stat(io)) |stat| stat.kind else |err| switch (err) {
+        error.Canceled => |e| return e,
+        else => .unknown,
+    };
+    if (kind == .file) return file;
+    file.close(io);
+    return null;
 }
 
 /// `Io.File.Writer.drain` at the file's end as it is now, whoever wrote there or cut it short. The
@@ -232,7 +256,40 @@ fn drainAtEnd(io_w: *Io.Writer, data: []const []const u8, splat: usize) Io.Write
             return error.WriteFailed;
         },
     };
+    const opened: *JsonlSink.Opened = @alignCast(@fieldParentPtr("writer", w));
+    if (opened.joins) try endLastLine(opened);
     return Io.File.Writer.drain(io_w, data, splat);
+}
+
+/// Ends the last line of a file that held something when it was opened, if it is unfinished or cannot be
+/// read, before the sink's first goes after it. The writer is at the file's end.
+fn endLastLine(o: *JsonlSink.Opened) Io.Writer.Error!void {
+    const w = &o.writer;
+    if (w.pos != 0 and !try endsInBreak(w)) {
+        const n = w.file.writePositional(w.io, &.{"\n"}, w.pos) catch |err| switch (err) {
+            // A pipe has no last line to end.
+            error.Unseekable => 0,
+            else => |e| {
+                w.err = e;
+                return error.WriteFailed;
+            },
+        };
+        w.pos += n;
+    }
+    o.joins = false;
+}
+
+/// Whether the byte before the writer's place is a line break; false where it cannot be read.
+fn endsInBreak(w: *Io.File.Writer) Io.Writer.Error!bool {
+    var last: [1]u8 = undefined;
+    const n = w.file.readPositional(w.io, &.{&last}, w.pos - 1) catch |err| switch (err) {
+        error.Canceled => |e| {
+            w.err = e;
+            return error.WriteFailed;
+        },
+        else => return false,
+    };
+    return n == 1 and last[0] == '\n';
 }
 
 /// A record as the line `render` writes.

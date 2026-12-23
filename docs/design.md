@@ -84,6 +84,11 @@ file nobody would close. `flush` is where a program reads a write's error. Each 
 file's advisory lock, looks up its end and writes there, since `std.Io` opens no file in append mode: three
 calls more a flush, and no sink of the file, another process's included, writes over another's. Where no
 lock can be had, on a system or a mount without them, the record is written at the end all the same.
+The first hand-off to a file that was not empty when it was opened reads its last byte, under the same lock,
+and writes a line break before the record where that line is unfinished: a program that ended part way
+through a write costs its own record, never the next one's. Such a file is opened to be read as well; one
+that may only be written gets the line break whatever its last line, which can leave an empty line and
+never joins two.
 
 ## Modules
 
