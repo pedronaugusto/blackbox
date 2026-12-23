@@ -98,7 +98,8 @@ pub const JsonlSink = struct {
     }
 
     /// Why the file's last open failed, while it has none open: its records fail and are counted
-    /// (`Logger.sinkStatus`) until an open succeeds, which each record tries.
+    /// (`Logger.sinkStatus`) until an open succeeds, which each record tries. Read while nothing logs to
+    /// the sink: a queued logger is stopped first. `Logger.sinkStatus` is for a program still logging.
     pub fn openFailure(self: *const JsonlSink) ?OpenError {
         return switch (self.output) {
             .writer => null,

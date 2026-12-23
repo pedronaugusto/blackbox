@@ -70,11 +70,14 @@ pub const ChronicleSink = struct {
     /// Why the last append failed, while the next has not succeeded: its records were lost
     /// (`lostRecords`) and the flush that tried counted as the sink's failure
     /// (`Logger.sinkStatus`). A journal latched by a failed write refuses every later append.
+    /// Read while nothing logs to the sink: a queued logger is stopped first. `Logger.sinkStatus` is
+    /// for a program that is still logging.
     pub fn appendFailure(self: *const ChronicleSink) ?Journal.AppendError {
         return self.failure;
     }
 
-    /// The records failed appends took with them, in all.
+    /// The records failed appends took with them, in all. Read while nothing logs to the sink, as
+    /// `appendFailure` is.
     pub fn lostRecords(self: *const ChronicleSink) blackbox.Logger.Records {
         return self.lost;
     }

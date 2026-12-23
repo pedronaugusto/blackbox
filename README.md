@@ -167,7 +167,8 @@ for (0..10) |n| log.info(io, "ran", .{ .n = n });
 <!-- END GENERATED -->
 
 A failed append loses its batch: the records are counted (`lostRecords`), the cause kept
-(`appendFailure`), and the sink's failure counted by the logger (`Logger.sinkStatus`).
+(`appendFailure`), and the sink's failure counted by the logger (`Logger.sinkStatus`). The sink's two
+are read while nothing logs to it; the logger's at any time.
 
 ## Stability
 
