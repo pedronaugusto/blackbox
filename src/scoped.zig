@@ -29,7 +29,9 @@ pub fn Scoped(comptime scope: @EnumLiteral()) type {
             s.log(io, .err, message, fields);
         }
 
-        /// A record at `level`, unless the scope's compile-time floor is above it.
+        /// A record at `level`, unless the scope's compile-time floor is above it. A field's `format`
+        /// runs inside the call, with the logger locked: it must not log to that logger, itself or
+        /// through `std.log` routed there.
         pub fn log(s: @This(), io: Io, comptime level: Level, comptime message: []const u8, fields: anytype) void {
             if (comptime !level.passes(floor)) return;
             Core.emit(s.target, io, Site.of(level, scope, message), .{}, fields);

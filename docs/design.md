@@ -34,6 +34,9 @@ scope's floor is not compiled; the floors are std's own (`std_options.log_level`
 with std's `debug` admitting `trace`. A span is a value that carries its scope, so a record logged
 through one is held to that scope's floor at run time, and not compiled below the lowest floor of all.
 
+**A field's `format` does not log.** It runs as the record is written, with the logger locked, so one that
+logged to the same logger would wait for its own call, and a slow one holds up every other caller.
+
 **Clocks.** `Record.at` is the wall clock as almanac's `Timestamp`. A span's duration is measured on the
 monotonic clock, so a wall-clock step never makes it wrong or negative.
 

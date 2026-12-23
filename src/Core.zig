@@ -13,6 +13,10 @@
 //! failure is counted, reported as a record to the other sinks, and the sink tried again at the
 //! next record. A log call blocks cancellation for its own length, so a canceled task never
 //! leaves half a record; the cancellation stays pending for its next cancellation point.
+//!
+//! A value's `format` runs once to be measured and again as its record is written, that time under the
+//! queue's or the scratch buffer's lock, so a `format` never logs to the logger it is logged with, nor
+//! through `std.log` routed there.
 const Core = @This();
 const std = @import("std");
 const Io = std.Io;
