@@ -93,6 +93,28 @@ test "jsonl: spans' ids in hex, and floats JSON has no number for as strings" {
     try expect.equal(@as(usize, 16), o.get("span").?.string.len);
 }
 
+test "jsonl: a child span's parent is the text its parent's record has for span" {
+    const io = testing.io;
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    var sink: JsonlSink = .init(&out.writer, .{});
+    var logger: blackbox.Logger = try .init(testing.allocator, &.{&sink.sink}, .{});
+    defer logger.deinit(io);
+    var span = logger.scoped(.db).span(io, .info, "query", .{});
+    // Every digit counts: past what a double holds, and with zeros at its front.
+    span.id = try blackbox.SpanId.fromRaw(0x00fedcba98765431);
+    var child = span.child(io, "row", .{});
+    child.end(io);
+    span.end(io);
+    var lines = std.mem.splitScalar(u8, out.written(), '\n');
+    const of_child = try strand.json.parseStdValue(testing.allocator, lines.next().?, .{}, .{});
+    defer of_child.deinit();
+    const of_parent = try strand.json.parseStdValue(testing.allocator, lines.next().?, .{}, .{});
+    defer of_parent.deinit();
+    try testing.expectEqualStrings("00fedcba98765431", of_child.value.object.get("parent").?.string);
+    try testing.expectEqualStrings(of_parent.value.object.get("span").?.string, of_child.value.object.get("parent").?.string);
+}
+
 test "jsonl: a text the record's limit cut ends in … inside its string" {
     const io = testing.io;
     var out: std.Io.Writer.Allocating = .init(testing.allocator);

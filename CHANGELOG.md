@@ -11,6 +11,7 @@ All notable changes to blackbox are documented here. The format follows
 - `JsonlSink.close` is gone: `flush(io)` for the error, `deinit(io)` to close.
 - `JsonlSink.Appended.opened` and `.failure` are gone: `Appended.state`, which is `.open`, `.failed` with the error, or `.closed`.
 - `ChronicleSink.appendFailure` returns chronicle 0.13's wider `AppendError`.
+- A span's `parent` is written as every id is, 16 hex digits, the text its parent's own record has for `span`: a string in JSON Lines and in a chronicle journal, where it was a decimal number.
 
 ### Added
 

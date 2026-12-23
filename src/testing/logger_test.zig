@@ -201,7 +201,10 @@ test "logger: spans carry their ids, late fields, a duration and their parent" {
     const lines = c.text();
     try testing.expect(std.mem.find(u8, lines, "http: inside trace=") != null);
     try testing.expect(std.mem.find(u8, lines, "http: query duration=") != null);
-    try testing.expect(std.mem.find(u8, lines, "parent=") != null);
+    var digits: [16]u8 = undefined;
+    const parent = try std.mem.print(&digits, "{x:0>16}", .{span.id.raw()});
+    const given = std.mem.find(u8, lines, " parent=").? + " parent=".len;
+    try testing.expectEqualStrings(parent, lines[given..][0..16]);
     try testing.expect(std.mem.find(u8, lines, "http: request path=/ status=200 duration=") != null);
 }
 

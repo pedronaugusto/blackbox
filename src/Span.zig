@@ -20,8 +20,10 @@ const lowest_floor = @import("options.zig").lowest_floor;
 
 /// The inline buffer's bytes.
 pub const field_bytes = 512;
-/// Room kept for the fields `end` adds: the duration and the parent.
-const end_bytes = 2 * encode.name_bytes + 9 + 1 + encode.text_header + 40;
+/// A span id's hex digits.
+const id_digits = 16;
+/// Room kept for the fields `end` adds: the duration's text and the parent's id.
+const end_bytes = 2 * (encode.name_bytes + encode.text_header) + 40 + id_digits;
 
 target: Core.Target,
 level: Level,
@@ -121,8 +123,8 @@ pub fn log(span: *const Span, io: Io, comptime level: Level, comptime message: [
     Core.emit(span.target, io, Site.of(level, .span, message), .{ .trace = span.trace_id, .span = span.id, .scope = span.scope }, fields);
 }
 
-/// Writes the span, its fields, its duration on the monotonic clock and its parent. Ending twice is
-/// a caller's mistake.
+/// Writes the span, its fields, its duration on the monotonic clock and its parent's id, as every id is
+/// written: the text the parent's own record has for `span`. Ending twice is a caller's mistake.
 pub fn end(span: *Span, io: Io) void {
     aegis.assert.invariant(!span.ended, "blackbox: a span ended twice");
     span.ended = true;
@@ -133,7 +135,14 @@ pub fn end(span: *Span, io: Io) void {
     defer _ = io.swapCancelProtection(protection);
     const took = span.started.saturatingDurationTo(monotonic(io));
     span.add(.{ .duration = if (took.compare(.fromRaw(0)) == .lt) Duration.fromRaw(0) else took }, field_bytes);
-    if (span.parent) |parent| span.add(.{ .parent = parent.raw() }, field_bytes);
+    if (span.parent) |parent| {
+        var digits: [id_digits]u8 = undefined;
+        var w: Io.Writer = .fixed(&digits);
+        ids.writeHex(&w, parent) catch |failed| switch (failed) {
+            error.WriteFailed => aegis.assert.never("blackbox: a span id is wider than its digits"),
+        };
+        span.add(.{ .parent = w.buffered() }, field_bytes);
+    }
     const raw: Core.Raw = .{
         .head = .{ .site = site, .at = span.start, .trace = span.trace_id, .span = span.id, .scope = span.scope },
         .payload = span.fields[0..span.used],
