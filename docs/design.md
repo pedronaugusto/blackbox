@@ -76,11 +76,12 @@ file nobody would close. `flush` is where a program reads a write's error.
 ## Modules
 
 `blackbox` depends on aegis and almanac alone, so the toolchain may log through it. `blackbox_jsonl`
-(the JSON Lines sink, over strand) and `blackbox_chronicle` (the chronicle sink) are always declared over
-lazy dependencies, so the build takes no options: strand and chronicle are fetched with blackbox, and
-compiled only into a program that imports a sink. The `std.log` backend is reached
-through one atomic pointer the program sets with `install`; before it, a record goes to std's default
-log and is counted.
+(the JSON Lines sink, over strand) and `blackbox_chronicle` (the chronicle sink, over chronicle and
+`blackbox_jsonl`) are each made by a function of blackbox's `build.zig` (`jsonl`, `chronicle`), on the
+first ask and kept with the instance. strand and chronicle are lazy dependencies those functions alone
+ask for, so a program on `blackbox` alone fetches neither. The build takes no options: every project
+reaching blackbox builds the same one. The `std.log` backend is reached through one atomic
+pointer the program sets with `install`; before it, a record goes to std's default log and is counted.
 
 ## Safety
 

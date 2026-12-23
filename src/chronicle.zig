@@ -1,8 +1,8 @@
-//! blackbox_chronicle, which every build of blackbox declares: the chronicle sink. Each record is
-//! appended to a chronicle journal of `chronicle.Raw` events, as the JSON object the JSON Lines
-//! sink writes for it (`blackbox_jsonl.render`, without its newline), at the
-//! record's time in milliseconds. A reader reads an event back with strand, as any type with the
-//! members it wants (`msg`, `level`, a field), or as the `Raw` it is.
+//! blackbox_chronicle, which `chronicle` in blackbox's build.zig makes: the chronicle sink. Each
+//! record is appended to a chronicle journal of `chronicle.Raw` events, as the JSON object the JSON
+//! Lines sink writes for it (`blackbox_jsonl.render`, without its newline), at the record's time in
+//! milliseconds. A reader reads an event back with strand, as any type with the members it wants
+//! (`msg`, `level`, a field), or as the `Raw` it is.
 //!
 //! The sink keeps the records a turn of the drain renders and appends them in one `appendAll` when
 //! the logger flushes it after the turn (and after each record rendered at the call), so one sync

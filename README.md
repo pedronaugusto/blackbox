@@ -9,10 +9,29 @@ handed where it is used. Built on aegis and almanac.
 ## Install
 
 Requires Zig 0.17. Fetch with `zig fetch --save git+https://github.com/pedronaugusto/blackbox`,
-then obtain the `blackbox` module through `b.dependency` and add it to your executable's imports.
-blackbox depends on aegis and almanac. The sinks are modules of their own: `blackbox_jsonl`
-over strand, and `blackbox_chronicle` over chronicle and strand. Both are lazy dependencies,
-fetched with blackbox and compiled only into a program that imports the sink.
+and take `blackbox`, on aegis and almanac, in your `build.zig`:
+
+```zig
+const blackbox = b.dependency("blackbox", .{ .target = target, .optimize = optimize });
+exe.root_module.addImport("blackbox", blackbox.module("blackbox"));
+```
+
+Two sinks are modules of their own, made when a build asks for them, each by a function of
+blackbox's `build.zig`, and what one needs is fetched on the first ask:
+
+| Module | Made by | For | Fetches |
+|---|---|---|---|
+| `blackbox_jsonl` | `jsonl` | [JSON Lines](#json-lines) | [strand](https://github.com/pedronaugusto/strand) |
+| `blackbox_chronicle` | `chronicle` | [a chronicle journal](#chronicle) | [chronicle](https://github.com/pedronaugusto/chronicle) and strand |
+
+```zig
+const jsonl = @import("blackbox").jsonl(blackbox) orelse return;
+exe.root_module.addImport("blackbox_jsonl", jsonl);
+```
+
+A function returns null while a package it needs is not fetched yet: return from `build`, and Zig
+fetches it and runs the build again. A program that asks for neither fetches neither. blackbox has
+no build options.
 
 ## Status
 
@@ -84,14 +103,14 @@ drain on a task of its own runs `Logger.drain` there and ends it before `deinit`
 
 ### JSON Lines
 
-`blackbox_jsonl` (a module every build of blackbox declares, over strand, which is fetched with
-blackbox and compiled only for a program that imports the sink) writes each record as one JSON object on one line, in the shape Go's `slog` JSON handler writes:
-`time`, `level`, `scope`, `msg`, the fields as members, then `trace` and `span`. Whatever bytes a
-field holds, the line is JSON (bytes that are not UTF-8 become U+FFFD), and a text the record's limit
-cut ends in `…`. The sink writes to any `*std.Io.Writer`, or appends to a file it opens again on
-`reopen`, for logrotate's rename-and-signal convention. `flush` hands on what the sink holds and
-returns the write's error; `deinit` writes what is left as best it can and closes the file, and a
-record that comes after fails and is counted:
+`blackbox_jsonl` (made by `jsonl` in blackbox's `build.zig`, over strand) writes each record as one
+JSON object on one line, in the shape Go's `slog` JSON handler writes: `time`, `level`, `scope`,
+`msg`, the fields as members, then `trace` and `span`. Whatever bytes a field holds, the line is
+JSON (bytes that are not UTF-8 become U+FFFD), and a text the record's limit cut ends in `…`. The
+sink writes to any `*std.Io.Writer`, or appends to a file it opens again on `reopen`, for
+logrotate's rename-and-signal convention. `flush` hands on what the sink holds and returns the
+write's error; `deinit` writes what is left as best it can and closes the file, and a record that
+comes after fails and is counted:
 
 <!-- BEGIN GENERATED zig build docs -- jsonl -->
 ```zig
@@ -120,11 +139,12 @@ try json.flush(io);
 
 ### chronicle
 
-`blackbox_chronicle` (declared the same way, over chronicle and strand) appends each record to a chronicle journal of `chronicle.Raw` events: the
-object the JSON Lines sink writes for it, at the record's time in milliseconds. The records a turn
-of the drain renders go in one `appendAll`, so a journal that syncs on every append pays one sync a
-turn; a record delivered at the call is appended before the call returns. The journal is the
-caller's, opened before the logger and closed after it:
+`blackbox_chronicle` (made by `chronicle` in blackbox's `build.zig`, over chronicle and strand)
+appends each record to a chronicle journal of `chronicle.Raw` events: the object the JSON Lines sink
+writes for it, at the record's time in milliseconds. The records a turn of the drain renders go in
+one `appendAll`, so a journal that syncs on every append pays one sync a turn; a record delivered at
+the call is appended before the call returns. The journal is the caller's, opened before the logger
+and closed after it:
 
 <!-- BEGIN GENERATED zig build docs -- chronicle -->
 ```zig

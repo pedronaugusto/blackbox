@@ -7,6 +7,7 @@ All notable changes to blackbox are documented here. The format follows
 
 ### Breaking
 
+- The modules `blackbox_jsonl` and `blackbox_chronicle` are made when a build asks for them: `@import("blackbox").jsonl(dependency) orelse return` in `build.zig`, in place of `dependency.module("blackbox_jsonl")`, and `@import("blackbox").chronicle(dependency) orelse return`, in place of `dependency.module("blackbox_chronicle")`. Each fetches what it needs on the first ask, and a program that uses `blackbox` alone fetches neither strand nor chronicle. The names a program imports are the same.
 - `JsonlSink.close` is gone: `flush(io)` for the error, `deinit(io)` to close.
 - `JsonlSink.Appended.opened` and `.failure` are gone: `Appended.state`, which is `.open`, `.failed` with the error, or `.closed`.
 - `ChronicleSink.appendFailure` returns chronicle 0.13's wider `AppendError`.

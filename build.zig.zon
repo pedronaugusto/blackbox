@@ -13,14 +13,14 @@
             .url = "git+https://github.com/pedronaugusto/almanac?ref=v0.1.1#540c474041e3afbeba21dffe5b136056b435e960",
             .hash = "almanac-0.1.1-sQeSOUaGCgA4V_t2vKO005iL4P9BT7VdnXfUPK6L5wCr",
         },
-        // JSON for blackbox_jsonl, the JSON Lines sink: compiled only into a program that imports it.
+        // JSON for blackbox_jsonl, the JSON Lines sink: fetched when a build asks `jsonl` for it.
         .strand = .{
             .url = "git+https://github.com/pedronaugusto/strand?ref=v0.16.1#77aa2a51792e651fe74135257894cc9b9f64f65c",
             .hash = "strand-0.16.1-8LNWVm5zJwD60l37Fxj7RuKwnpMSOsjaAVuI_fLEzUos",
             .lazy = true,
         },
-        // The chronicle sink's journal, for blackbox_chronicle: compiled only into a program that
-        // imports it.
+        // The chronicle sink's journal, for blackbox_chronicle: fetched when a build asks `chronicle`
+        // for it.
         .chronicle = .{
             .url = "git+https://github.com/pedronaugusto/chronicle?ref=v0.11.1#f12c048e848d365a96ccfcaa7626141cc3733d11",
             .hash = "chronicle-0.11.1-cnph1JU1EgB819cxa9cnNiXuWv_ke6Ftiv7Ym0XzpV9p",

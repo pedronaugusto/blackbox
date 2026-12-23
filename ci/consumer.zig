@@ -1,7 +1,7 @@
-//! What a project that depends on blackbox and nothing else writes, with the build taking no
-//! options: `blackbox`, and the two sinks, which every build declares. Built by `check-consumer`
-//! with only the packages blackbox itself needs (aegis and almanac, strand for the sinks, chronicle
-//! for the chronicle sink), so blackbox's build.zig works without any of its own development's.
+//! What a project that depends on blackbox and nothing else writes: `blackbox`, and the two sinks
+//! its build.zig makes when asked. Built by `check-consumer` with only the packages blackbox itself
+//! needs (aegis and almanac, strand for the sinks, chronicle for the chronicle sink), so blackbox's
+//! build.zig works without any of its own development's.
 const std = @import("std");
 const blackbox = @import("blackbox");
 
