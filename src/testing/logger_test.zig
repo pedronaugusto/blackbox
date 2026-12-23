@@ -40,7 +40,7 @@ const Collect = struct {
     }
 
     fn write(sink: *blackbox.Sink, io: Io, record: *const blackbox.Record) blackbox.Sink.WriteError!void {
-        const c: *Collect = @fieldParentPtr("sink", sink);
+        const c: *Collect = @alignCast(@fieldParentPtr("sink", sink));
         if (c.takes) |d| io.sleep(d, .awake) catch {};
         if (c.failing) return error.WriteFailed;
         var seen: Seen = .{ .task = 0, .seq = 0, .level = record.level, .message = record.message(), .span = if (record.span) |s| s.raw() else null, .trace = if (record.trace) |t| t.raw() else null };
@@ -55,7 +55,7 @@ const Collect = struct {
 
     fn flush(sink: *blackbox.Sink, io: Io) blackbox.Sink.WriteError!void {
         _ = io;
-        const c: *Collect = @fieldParentPtr("sink", sink);
+        const c: *Collect = @alignCast(@fieldParentPtr("sink", sink));
         c.flushed = c.seen.items.len;
         c.flushes += 1;
     }

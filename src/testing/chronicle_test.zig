@@ -67,7 +67,7 @@ test "chronicle: a turn of the drain is one batch, each record the JSON Lines si
         try testing.expect(std.mem.find(u8, r.bytes, "\"bf\":1,\"bl\":5") != null);
         // The journal's line holds the event as the sink rendered it, its line break left out.
         try testing.expect(std.mem.findScalar(u8, r.bytes, '\n') == null);
-        const parsed = try strand.json.parseStdValue(testing.allocator, r.event.bytes, .{}, .{});
+        const parsed = try strand.json.parseStdValue(testing.allocator, r.event.bytes, .{});
         defer parsed.deinit();
         const o = parsed.value.object;
         try testing.expectEqualStrings("ran", o.get("msg").?.string);
