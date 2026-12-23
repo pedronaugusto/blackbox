@@ -26,6 +26,7 @@ All notable changes to blackbox are documented here. The format follows
 - A canceled `Logger.drain` ends within two turns however much other tasks go on logging: the turn it is in, then a last one of what the queues hold at that moment. It saw the cancel only when every queue was empty, so it could run for as long as they logged.
 - A record written to a `JsonlSink` after its file was closed fails and is counted, where it opened the file again and left it open.
 - A `[N]u8` field given by value, or an optional one, is written with the array's own bytes.
+- A field or a `std.log` argument that holds a secret is refused at compile time however deep it holds it, and through an error union. The check looks at each type once, so an argument that reaches many types compiles.
 
 ## [0.1.1] - 2026-12-21
 

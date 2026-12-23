@@ -211,4 +211,6 @@ const secret_rejections = [_][]const u8{
     "the field fields.bytes holds one",
     "the field fields.config.key holds one",
     "the field fields.message.args.0 holds one",
+    "the field fields.message.args.0 holds one",
+    "the field fields.message.args.0.server.tls.config.key holds one",
 };

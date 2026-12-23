@@ -88,23 +88,47 @@ fn Deref(comptime T: type) type {
     };
 }
 
-/// Refuses, at compile time, a type that is or holds an aegis secret.
+/// Refuses, at compile time, a type that is or holds an aegis secret, however deep: every struct and
+/// union reached from it, through optionals, pointers, arrays and error unions, is looked at once.
 pub fn refuseSecrets(comptime T: type, comptime path: []const u8) void {
-    comptime refuseSecretsDepth(T, path, 0);
+    comptime {
+        @setEvalBranchQuota(10_000_000);
+        var held: []const type = if (Container(T)) |C| &.{C} else &.{};
+        var paths: []const []const u8 = &.{path};
+        var next: usize = 0;
+        while (next < held.len) : (next += 1) {
+            const C = held[next];
+            if (C == aegis.SecretBytes or (@typeInfo(C) == .@"struct" and @hasField(C, "aegis_material")))
+                @compileError("blackbox: a secret (" ++ @typeName(C) ++ ") reaches a log only through declassify, with its reason; the field " ++ paths[next] ++ " holds one");
+            const names, const types = switch (@typeInfo(C)) {
+                .@"struct" => |info| .{ info.field_names, info.field_types },
+                .@"union" => |info| .{ info.field_names, info.field_types },
+                else => @compileError("Container gives a struct or a union"),
+            };
+            for (names, types) |name, F| {
+                const Inner = Container(F) orelse continue;
+                for (held) |Seen| {
+                    if (Seen == Inner) break;
+                } else {
+                    held = held ++ &[_]type{Inner};
+                    paths = paths ++ &[_][]const u8{paths[next] ++ "." ++ name};
+                }
+            }
+        }
+    }
 }
 
-fn refuseSecretsDepth(comptime T: type, comptime path: []const u8, comptime depth: usize) void {
-    if (depth > 6) return;
-    if (T == aegis.SecretBytes or (@typeInfo(T) == .@"struct" and @hasField(T, "aegis_material")))
-        @compileError("blackbox: a secret (" ++ @typeName(T) ++ ") reaches a log only through declassify, with its reason; the field " ++ path ++ " holds one");
-    switch (@typeInfo(T)) {
-        .@"struct" => |info| for (info.field_names, info.field_types) |name, F| refuseSecretsDepth(F, path ++ "." ++ name, depth + 1),
-        .@"union" => |info| for (info.field_names, info.field_types) |name, F| refuseSecretsDepth(F, path ++ "." ++ name, depth + 1),
-        .optional => |info| refuseSecretsDepth(info.child, path, depth + 1),
-        .pointer => |info| refuseSecretsDepth(info.child, path, depth + 1),
-        .array => |info| refuseSecretsDepth(info.child, path, depth + 1),
-        else => {},
-    }
+/// The struct or union a value of `T` is, or holds or points at with nothing named in between; null
+/// when there is none.
+fn Container(comptime T: type) ?type {
+    return switch (@typeInfo(T)) {
+        .@"struct", .@"union" => T,
+        .optional => |info| Container(info.child),
+        .pointer => |info| Container(info.child),
+        .array => |info| Container(info.child),
+        .error_union => |info| Container(info.payload),
+        else => null,
+    };
 }
 
 /// The full lengths of a call's texts, and the bytes of everything else.
@@ -465,4 +489,13 @@ test "an instant of the wall clock is written as RFC 3339" {
     const at = almanac.Timestamp.fromRaw(1_700_000_000_123_000_000);
     var it = roundTrip(.{ .at = at }, 256, &buffer);
     try testing.expectEqualStrings("2023-11-14T22:13:20.123Z", it.next().?.value.text.bytes);
+}
+
+/// A type of many: each points at two more, down to `last`, and at itself.
+fn Branching(comptime at: usize, comptime last: usize) type {
+    return if (at > last) u8 else struct { up: ?*const @This(), left: *const Branching(2 * at, last), right: *const Branching(2 * at + 1, last) };
+}
+
+test "a type that reaches hundreds of others, and itself, is looked through" {
+    comptime refuseSecrets(Branching(1, 255), "fields");
 }
