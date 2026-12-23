@@ -105,6 +105,34 @@ test "chronicle: the logger's deinit appends what was queued, before the sink is
     try expect.equal(@as(u64, 20), (try journal.lastSeq(io)).raw());
 }
 
+test "chronicle: a later sink's failure on the last record is in the journal when the sink is freed" {
+    const io = testing.io;
+    var ws: Workspace = .{};
+    try ws.init();
+    defer ws.deinit();
+    const journal = try Journal.open(testing.allocator, io, ws.path, .{});
+    defer journal.deinit(io);
+    // Room for the record, and nowhere to hand it on to.
+    var buffer: [1024]u8 = undefined;
+    var full: std.Io.Writer = .failing;
+    full.buffer = &buffer;
+    var json: @import("blackbox_jsonl").JsonlSink = .init(&full, .{});
+    {
+        var sink: ChronicleSink = .init(testing.allocator, journal, .{});
+        // It asserts that no record waits.
+        defer sink.deinit();
+        var logger: blackbox.Logger = try .init(testing.allocator, &.{ &sink.sink, &json.sink }, .{});
+        defer logger.deinit(io);
+        logger.scoped(.app).info(io, "last", .{});
+        try expect.equal(@as(u64, 1), logger.sinkStatus(1).failures.raw());
+    }
+    const batch = try records(journal);
+    defer batch.deinit();
+    try expect.equal(@as(usize, 2), batch.records().len);
+    try testing.expect(std.mem.find(u8, batch.records()[0].event.bytes, "\"msg\":\"last\"") != null);
+    try testing.expect(std.mem.find(u8, batch.records()[1].event.bytes, "\"msg\":\"sink failed\"") != null);
+}
+
 test "chronicle: delivered at the call, each record is appended before the call returns" {
     const io = testing.io;
     var ws: Workspace = .{};

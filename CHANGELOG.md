@@ -30,6 +30,7 @@ All notable changes to blackbox are documented here. The format follows
 - A record never takes more than `max_record` bytes: the fields that do not fit with every text cut are left out, and the record counts as cut.
 - A queue or a producer's ring that has been rendered empty takes any record up to `max_record`: each holds at least twice that, and a smaller `capacity` is rounded up. One under it could wait, or drop, with nothing queued.
 - A sink that takes records but fails to hand them on (a full disk, a journal that refuses appends) is reported to the other sinks once for each run of failures.
+- The report of a sink whose flush failed is flushed too, in the sinks before it as in those after, so a `ChronicleSink` holds no record when its logger is freed. Its `deinit` could panic after a later sink failed on the last record.
 
 ## [0.1.1] - 2026-12-21
 

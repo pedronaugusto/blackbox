@@ -130,6 +130,8 @@ test "logger: a sink that takes records and fails to hand them on is reported on
     bad.stuck = true;
     log.info(io, "r", .{});
     try expect.equal(@as(usize, 7), good.seen.items.len);
+    // The report is handed on when the call returns, though its sink was flushed before the other failed.
+    try expect.equal(@as(usize, 7), good.flushed);
     try testing.expectEqualStrings("sink failed", good.seen.items[6].message);
 }
 

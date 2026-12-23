@@ -61,8 +61,9 @@ records to the sinks.
   that is not coming and nothing is stranded at exit. A call that finds no drain renders what the queues
   still hold first, then its own record, so nothing comes out of order.
 - **Sinks are flushed after each batch:** after a drain turn that rendered anything, after a record
-  rendered at the call, and by `Logger.flush`. The chronicle sink appends a turn's records in one batch,
-  one sync for the turn.
+  rendered at the call, and by `Logger.flush`. A flush that fails is reported to the other sinks, which
+  are flushed again, so nothing waits in a sink when the logger is freed. The chronicle sink appends a
+  turn's records in one batch, one sync for the turn.
 
 A log call never fails: a sink's failure is counted in `status()` with its first error, written as a record
 to the other sinks, and the sink is tried again at the next record. A log call protects its write from

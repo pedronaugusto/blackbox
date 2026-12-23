@@ -84,6 +84,8 @@ const ErrorCode = enum(u16) { none = 0, _ };
 /// Whether a sink fails. One that failed is `recovering` once it takes a record, which it may only have
 /// buffered, and `healthy` once it has handed that on.
 const Health = enum(u8) { healthy, failing, recovering };
+/// Whether a sink holds a record of blackbox's own, written since it was last flushed.
+const Own = enum(u8) { none, unflushed };
 
 /// A sink and its record of failures.
 const Slot = struct {
@@ -91,6 +93,7 @@ const Slot = struct {
     failures: aegis.Atomic(Records) = .init(.fromRaw(0)),
     first: aegis.Atomic(ErrorCode) = .init(.none),
     health: aegis.Atomic(Health) = .init(.healthy),
+    own: aegis.Atomic(Own) = .init(.none),
 };
 
 /// The shared queue and the rings the drain reads.
@@ -518,18 +521,31 @@ pub fn flush(core: *Core, io: Io) void {
 
 /// Has every sink hand on what it buffered: after a turn, a record rendered at the call, or a
 /// producer's own records, so a sink may batch what one of those renders (the chronicle sink's one
-/// append per turn) and each record has been handed on when what rendered it returns.
+/// append per turn) and each record has been handed on when what rendered it returns. A flush that
+/// fails is reported to the other sinks, so those are flushed again; a sink's run of failures is
+/// reported once and no record ends it here, so this ends.
 fn flushSinks(core: *Core, io: Io) void {
-    for (core.slots) |*slot| {
-        const result = blk: {
-            var sink = slot.sink.acquireUncancelable(io);
-            defer sink.deinit(io);
-            break :blk sink.value().*.flush(io);
+    for (core.slots) |*slot| core.flushSink(io, slot);
+    var again = true;
+    while (again) {
+        again = false;
+        for (core.slots) |*slot| if (slot.own.load(.monotonic) == .unflushed) {
+            core.flushSink(io, slot);
+            again = true;
         };
-        if (result) |_| {
-            if (slot.health.load(.monotonic) == .recovering) slot.health.store(.healthy, .monotonic);
-        } else |err| core.failed(io, slot, err);
     }
+}
+
+fn flushSink(core: *Core, io: Io, slot: *Slot) void {
+    const result = blk: {
+        var sink = slot.sink.acquireUncancelable(io);
+        defer sink.deinit(io);
+        slot.own.store(.none, .monotonic);
+        break :blk sink.value().*.flush(io);
+    };
+    if (result) |_| {
+        if (slot.health.load(.monotonic) == .recovering) slot.health.store(.healthy, .monotonic);
+    } else |err| core.failed(io, slot, err);
 }
 
 /// One turn of the drain: every record queued now, in time order, each ring's own order kept. A
@@ -634,7 +650,7 @@ fn reportDropped(core: *Core, io: Io) bool {
     return true;
 }
 
-/// A record of blackbox's own, rendered at once to every sink but `skip`.
+/// A record of blackbox's own, rendered at once to every sink but `skip`; `flushSinks` hands it on.
 fn renderInternal(core: *Core, io: Io, site: *const Site, fields: anytype, skip: ?usize) void {
     var bytes: [Record.header_bytes + 256]u8 = undefined;
     const m = encode.measure(fields);
@@ -645,6 +661,7 @@ fn renderInternal(core: *Core, io: Io, site: *const Site, fields: anytype, skip:
         if (skip == i) continue;
         var sink = slot.sink.acquireUncancelable(io);
         defer sink.deinit(io);
+        slot.own.store(.unflushed, .monotonic);
         sink.value().*.write(io, &record) catch |err| core.countFailure(slot, err);
     }
 }
