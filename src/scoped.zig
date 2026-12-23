@@ -39,7 +39,7 @@ pub fn Scoped(comptime scope: @EnumLiteral()) type {
         /// ids, and writes nothing.
         pub fn span(s: @This(), io: Io, comptime level: Level, comptime name: []const u8, fields: anytype) Span {
             const site: ?*const Site = comptime if (level.passes(floor)) Site.of(level, scope, name) else null;
-            return Span.begin(s.target, io, level, @tagName(scope), site, null, null, fields);
+            return Span.begin(s.target, io, level, @tagName(scope), floor, site, null, null, fields);
         }
     };
 }

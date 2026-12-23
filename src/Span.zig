@@ -16,7 +16,7 @@ const ids = @import("ids.zig");
 const Site = @import("Site.zig");
 const encode = @import("encode.zig");
 const Core = @import("Core.zig");
-const default_floor = @import("options.zig").default_floor;
+const lowest_floor = @import("options.zig").lowest_floor;
 
 /// The inline buffer's bytes.
 pub const field_bytes = 512;
@@ -27,6 +27,8 @@ target: Core.Target,
 level: Level,
 /// The scope of the call that began it.
 scope: []const u8,
+/// That scope's compile-time floor, which the span's records pass as the scope's do.
+floor: Level,
 /// Its site; null when its level is below the compile-time floor, and it writes nothing.
 site: ?*const Site,
 trace_id: ids.TraceId,
@@ -51,11 +53,12 @@ fn monotonic(io: Io) Monotonic {
     return Monotonic.fromTimestamp(Io.Clock.awake.now(io), .exact);
 }
 
-pub fn begin(target: Core.Target, io: Io, level: Level, scope: []const u8, site: ?*const Site, trace_id: ?ids.TraceId, parent: ?ids.SpanId, fields: anytype) Span {
+pub fn begin(target: Core.Target, io: Io, level: Level, scope: []const u8, floor: Level, site: ?*const Site, trace_id: ?ids.TraceId, parent: ?ids.SpanId, fields: anytype) Span {
     var span: Span = .{
         .target = target,
         .level = level,
         .scope = scope,
+        .floor = floor,
         .site = site,
         .trace_id = trace_id orelse ids.newTrace(io),
         .id = ids.newSpan(io),
@@ -91,7 +94,7 @@ pub fn child(span: *const Span, io: Io, comptime name: []const u8, fields: anyty
     const site: ?*const Site = if (span.site == null) null else switch (span.level) {
         inline else => |level| Site.of(level, .span, name),
     };
-    return begin(span.target, io, span.level, span.scope, site, span.trace_id, span.id, fields);
+    return begin(span.target, io, span.level, span.scope, span.floor, site, span.trace_id, span.id, fields);
 }
 
 pub fn trace(span: *const Span, io: Io, comptime message: []const u8, fields: anytype) void {
@@ -110,9 +113,11 @@ pub fn err(span: *const Span, io: Io, comptime message: []const u8, fields: anyt
     span.log(io, .err, message, fields);
 }
 
-/// A record in the span: its scope, trace and id.
+/// A record in the span, with its scope, trace and id, unless the scope's floor is above it. A level
+/// below every scope's floor is not compiled.
 pub fn log(span: *const Span, io: Io, comptime level: Level, comptime message: []const u8, fields: anytype) void {
-    if (comptime !level.passes(default_floor)) return;
+    if (comptime !level.passes(lowest_floor)) return;
+    if (!level.passes(span.floor)) return;
     Core.emit(span.target, io, Site.of(level, .span, message), .{ .trace = span.trace_id, .span = span.id, .scope = span.scope }, fields);
 }
 

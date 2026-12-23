@@ -16,6 +16,16 @@ pub fn floor(comptime scope: @EnumLiteral()) Level {
     return default_floor;
 }
 
+/// The lowest floor any scope has: what a call that learns its scope at run time is compiled down to.
+pub const lowest_floor: Level = blk: {
+    var lowest = default_floor;
+    for (std.options.log_scope_levels) |s| {
+        const level = fromStd(s.level);
+        if (lowest.passes(level)) lowest = level;
+    }
+    break :blk lowest;
+};
+
 fn fromStd(comptime level: std.log.Level) Level {
     return if (level == .debug) .trace else Level.fromStd(level);
 }

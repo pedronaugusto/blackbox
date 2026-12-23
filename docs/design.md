@@ -28,9 +28,11 @@ Out, by decision:
 static `Site`: level, scope, message, field names and kinds, and an encoder generated for the field
 struct's type. A record is the site's pointer, a wall-clock timestamp, the span ids and the field values
 packed into a small binary form; strings and `format` output are copied in, cut past `max_record` (16
-KiB) and marked as cut, and a field that does not fit even so is left out. Nothing is formatted to text at the call when queued, and a record is encoded once
-however many sinks render it. A record below its scope's floor is not compiled; the floors are std's own
-(`std_options.log_level`, `log_scope_levels`), with std's `debug` admitting `trace`.
+KiB) and marked as cut, and a field that does not fit even so is left out. Nothing is formatted to text
+at the call when queued, and a record is encoded once however many sinks render it. A record below its
+scope's floor is not compiled; the floors are std's own (`std_options.log_level`, `log_scope_levels`),
+with std's `debug` admitting `trace`. A span is a value that carries its scope, so a record logged
+through one is held to that scope's floor at run time, and not compiled below the lowest floor of all.
 
 **Clocks.** `Record.at` is the wall clock as almanac's `Timestamp`. A span's duration is measured on the
 monotonic clock, so a wall-clock step never makes it wrong or negative.

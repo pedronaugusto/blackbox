@@ -157,6 +157,13 @@ pub fn dev(b: *std.Build, tools: type) void {
     run_chronicle_example.setCwd(p.path("."));
     test_step.dependOn(&run_chronicle_example.step);
     check.dependOn(&chronicle_example.step);
+    // The floors a program sets in its own `std_options`, which a test's root cannot.
+    const floors = b.addExecutable(.{
+        .name = "floors",
+        .root_module = b.createModule(.{ .root_source_file = p.path("src/testing/floors.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "blackbox", .module = blackbox }} }),
+    });
+    test_step.dependOn(&b.addRunArtifact(floors).step);
+    check.dependOn(&floors.step);
     // A secret logged by accident does not compile.
     if (test_filter == null or std.mem.find(u8, "secret", test_filter.?) != null) {
         for (secret_rejections, 0..) |message, case| {
