@@ -208,6 +208,28 @@ test "logger: spans carry their ids, late fields, a duration and their parent" {
     try testing.expect(std.mem.find(u8, lines, "http: request path=/ status=200 duration=") != null);
 }
 
+test "logger: a span with more fields than its buffer holds keeps the first ones, its duration and its parent" {
+    const io = testing.io;
+    var c: Collect = .init(testing.allocator);
+    defer c.deinit();
+    var logger: Logger = try .init(testing.allocator, &.{&c.sink}, .{});
+    defer logger.deinit(io);
+    var numbers: Numbers(60) = undefined;
+    inline for (@typeInfo(Numbers(60)).@"struct".field_names, 0..) |name, i| @field(numbers, name) = i;
+    var span = logger.scoped(.app).span(io, .info, "work", .{});
+    var child = span.child(io, "statistics", numbers);
+    child.end(io);
+    try expect.equal(@as(usize, 1), c.seen.items.len);
+    try expect.equal(@as(u64, 1), logger.status().cut.raw());
+    const line = c.text();
+    try testing.expect(std.mem.find(u8, line, "app: statistics n0=0 n1=1 ") != null);
+    try testing.expect(std.mem.find(u8, line, " n59=") == null);
+    try testing.expect(std.mem.find(u8, line, " duration=") != null);
+    try testing.expect(std.mem.find(u8, line, " parent=") != null);
+    span.end(io);
+    try expect.equal(@as(u64, 1), logger.status().cut.raw());
+}
+
 test "logger: a span below the floor writes nothing and still carries ids" {
     const io = testing.io;
     var c: Collect = .init(testing.allocator);

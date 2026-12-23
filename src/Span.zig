@@ -4,8 +4,8 @@
 //! trace and span ids.
 //!
 //! Its fields, those given at its start and those `record` adds, are encoded into its own inline
-//! buffer, part of the `Span` value; past the buffer a field is cut and counted as cut. Nothing
-//! allocates.
+//! buffer, part of the `Span` value; past the buffer texts are cut, fields that do not fit even so are
+//! left out, and the record counts as cut. Nothing allocates.
 const Span = @This();
 const std = @import("std");
 const Io = std.Io;
@@ -80,12 +80,7 @@ pub fn record(span: *Span, fields: anytype) void {
 
 fn add(span: *Span, fields: anytype, limit: usize) void {
     const m = encode.measure(fields);
-    const room = limit -| span.used;
-    if (m.fixed > room) {
-        if (@typeInfo(@TypeOf(fields)).@"struct".field_names.len > 0) span.cut = true;
-        return;
-    }
-    const p = encode.put(span.fields[span.used..], fields, &m, room);
+    const p = encode.put(span.fields[span.used..], fields, &m, limit -| span.used);
     span.used += p.used;
     span.count += p.count;
     span.cut = span.cut or p.cut;
