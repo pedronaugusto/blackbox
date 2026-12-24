@@ -7,8 +7,10 @@
 //! and texts are JSON strings as strand writes them (`strand.json.writeString`), bytes that are not
 //! UTF-8 each written as U+FFFD, so whatever a field holds, the line is JSON and one line. A text the
 //! record's limit cut ends in `…` inside its string. A float that is not finite is the string `NaN`,
-//! `Infinity` or `-Infinity`, which JSON has no number for. A field named as one of the record's own
-//! members is written beside it, as `slog` does: a reader keeps one of the two.
+//! `Infinity` or `-Infinity`, which JSON has no number for. Each member's name is given once, since a
+//! reader keeps one of two alike or refuses the line: a field named as one of the record's own members,
+//! or as a field before it (a span given `status` twice), is written with a number after its name,
+//! `level_2` for a field `level`.
 //!
 //! The sink writes to any `*Io.Writer`, or to a file it opens and appends to, which `reopen` opens
 //! again by its path: logrotate's convention, where the file is renamed and the program told. Each time
@@ -317,9 +319,10 @@ pub fn render(w: *Io.Writer, record: *const Record, options: JsonlSink.Options) 
     try w.writeAll(",\"msg\":");
     try string(w, record.message());
     var it = record.fields();
-    while (it.next()) |field| {
+    var index: usize = 0;
+    while (it.next()) |field| : (index += 1) {
         try w.writeByte(',');
-        try string(w, field.name);
+        try memberName(w, record, field.name, index);
         try w.writeByte(':');
         try value(w, field.value);
     }
@@ -334,6 +337,46 @@ pub fn render(w: *Io.Writer, record: *const Record, options: JsonlSink.Options) 
         try w.writeByte('"');
     }
     try w.writeAll("}\n");
+}
+
+/// The name of field `index` as a member: `name`, or where the record has given that already, `name` with
+/// the first number after it that is no other field's name and not given yet.
+fn memberName(w: *Io.Writer, record: *const Record, name: []const u8, index: usize) Io.Writer.Error!void {
+    var given: usize = @intFromBool(isOwn(record, name));
+    var before = record.fields();
+    for (0..index) |_| {
+        const field = before.next() orelse break;
+        given += @intFromBool(std.mem.eql(u8, field.name, name));
+    }
+    if (given == 0) return string(w, name);
+    // An underscore and any `usize`.
+    var buffer: [1 + 20]u8 = undefined;
+    var n: usize = 1;
+    while (true) {
+        n += 1;
+        const ending = std.mem.print(&buffer, "_{d}", .{n}) catch |err| switch (err) {
+            error.NoSpaceLeft => aegis.assert.never("blackbox: a number is longer than its digits"),
+        };
+        if (isField(record, name, ending)) continue;
+        given -= 1;
+        if (given == 0) return stringThen(w, name, ending);
+    }
+}
+
+/// Whether `name` is one of the members the record has beside its fields.
+fn isOwn(record: *const Record, name: []const u8) bool {
+    for ([_][]const u8{ "time", "level", "scope", "msg" }) |own| if (std.mem.eql(u8, name, own)) return true;
+    if (record.trace != null and std.mem.eql(u8, name, "trace")) return true;
+    return record.span != null and std.mem.eql(u8, name, "span");
+}
+
+/// Whether a field of the record is named `name` and `ending`, one after the other.
+fn isField(record: *const Record, name: []const u8, ending: []const u8) bool {
+    var it = record.fields();
+    while (it.next()) |field| {
+        if (std.mem.startsWith(u8, field.name, name) and std.mem.eql(u8, field.name[name.len..], ending)) return true;
+    }
+    return false;
 }
 
 /// A level as `slog` names its own, and `TRACE` below them.
@@ -364,13 +407,19 @@ fn value(w: *Io.Writer, v: blackbox.Value) Io.Writer.Error!void {
         .null => try w.writeAll("null"),
         .text => |text| {
             if (!text.cut) return string(w, text.bytes);
-            // The content as strand escapes it, without its quotes, then the mark inside them.
-            try w.writeByte('"');
-            var inside: Inside = .{ .out = w };
-            try string(&inside.writer, text.bytes);
-            try w.writeAll("…\"");
+            try stringThen(w, text.bytes, "…");
         },
     }
+}
+
+/// `bytes` and `ending`, which needs no escape, as one JSON string: the content as strand escapes it,
+/// without its quotes, then the ending inside them.
+fn stringThen(w: *Io.Writer, bytes: []const u8, ending: []const u8) Io.Writer.Error!void {
+    try w.writeByte('"');
+    var inside: Inside = .{ .out = w };
+    try string(&inside.writer, bytes);
+    try w.writeAll(ending);
+    try w.writeByte('"');
 }
 
 /// `bytes` as one JSON string, each byte that is not UTF-8 as U+FFFD.

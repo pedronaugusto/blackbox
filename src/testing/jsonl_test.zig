@@ -116,6 +116,31 @@ test "jsonl: a child span's parent is the text its parent's record has for span"
     try testing.expectEqualStrings(of_parent.value.object.get("span").?.string, of_child.value.object.get("parent").?.string);
 }
 
+test "jsonl: each member's name is given once, a repeated one with a number after it" {
+    const io = testing.io;
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    var sink: JsonlSink = .init(&out.writer, .{});
+    var logger: blackbox.Logger = try .init(testing.allocator, &.{&sink.sink}, .{});
+    defer logger.deinit(io);
+    const log = logger.scoped(.app);
+    // A record's own members, and a field that has the first name a repeat would take.
+    log.info(io, "own", .{ .level = 3, .level_2 = 4, .msg = "m", .span = 5, .time_2 = 6 });
+    try testing.expectEqualStrings("\"level\":\"INFO\",\"scope\":\"app\",\"msg\":\"own\",\"level_3\":3,\"level_2\":4,\"msg_2\":\"m\",\"span\":5,\"time_2\":6}\n", afterTime(out.written()));
+    // A field a span was given more than once, one named as what it adds when it ends, and its own ids'.
+    out.clearRetainingCapacity();
+    var span = log.span(io, .info, "work", .{ .status = 200, .duration = 1, .trace = 2 });
+    span.record(.{ .status = 500 });
+    span.record(.{ .status = 503, .span = 3 });
+    span.end(io);
+    const line = out.written();
+    try testing.expect(std.mem.find(u8, line, ",\"status\":200,\"duration\":1,\"trace_2\":2,\"status_2\":500,\"status_3\":503,\"span_2\":3,\"duration_2\":\"") != null);
+    // Read whole: no name is there twice.
+    const parsed = try strand.json.parseStdValue(testing.allocator, line[0 .. line.len - 1], .{});
+    defer parsed.deinit();
+    try expect.equal(@as(usize, 4 + 7 + 2), parsed.value.object.count());
+}
+
 test "jsonl: a text the record's limit cut ends in … inside its string" {
     const io = testing.io;
     var out: std.Io.Writer.Allocating = .init(testing.allocator);

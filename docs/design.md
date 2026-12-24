@@ -78,6 +78,10 @@ before the next (`Lines`). `drain` sees a cancel between turns, records
 waiting or not, then takes one last turn, which marks it stopped as it takes the records. So it ends within
 two turns, each of no more than the queues held as it began, however much other tasks go on logging.
 
+A record's JSON gives each member's name once, a repeated one with a number after it, since a reader keeps
+one of two alike and chronicle refuses the event. The names of one call's fields differ already, so what
+repeats is a field named as the record's own member, or one a span was given twice; both are kept.
+
 The JSON Lines sink's file is open, failed or closed, one state. A failed open is tried again at each
 record; `deinit` closes for good, so a record that comes late fails and is counted, and never opens a
 file nobody would close. `flush` is where a program reads a write's error. Each hand-off takes the
@@ -117,5 +121,5 @@ none stranded or reordered when it stops beside a call or as it starts; a drain 
 without end takes at most two more turns; freeing a logger renders what was queued first.
 The encoder round trips every field kind and cuts texts to prefixes at any limit; whatever
 bytes a field holds, the text and JSON Lines sinks write one line, and strand reads the JSON back with
-numbers and texts as written. The chronicle sink appends a turn as one batch and counts a journal's
-refusal.
+numbers and texts as written. The chronicle sink appends a turn as one batch, counts a journal's
+refusal, and loses a record refused for its own sake alone.

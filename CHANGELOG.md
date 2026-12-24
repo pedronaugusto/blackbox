@@ -22,6 +22,7 @@ All notable changes to blackbox are documented here. The format follows
 ### Changed
 
 - `Logger.deinit` stops the drain the logger started, then frees.
+- A field named as a member its record has already (`level`, `msg`, or one a span was given twice) is written in JSON Lines and in a journal with a number after its name, `level_2`, where the line had two members of one name.
 
 ### Fixed
 
@@ -37,6 +38,7 @@ All notable changes to blackbox are documented here. The format follows
 - A record logged through a span passes or fails its scope's own floor in `log_scope_levels`, as one logged through the scope does.
 - A text or JSON Lines record whose write fails leaves no part of its line in the writer's buffer, and one longer than the buffer that breaks off on its way out is ended before the next, so every record that is not counted as failed is a line of its own.
 - A `JsonlSink` on a file appends to it as it is at each hand-off, under the file's advisory lock where one can be had: sinks of several programs on one file keep each other's records, and a file truncated by another program goes on from its new end.
+- A `ChronicleSink` loses no record to another in its batch: one with a repeated name is appended, and one longer than the journal's `max_record_bytes` is lost alone, where either took every record of the drain's turn with it.
 - A `JsonlSink` that opens, or opens again, a file whose last line is unfinished ends that line before its first record, so the record is a line of its own.
 
 ## [0.1.1] - 2026-12-21

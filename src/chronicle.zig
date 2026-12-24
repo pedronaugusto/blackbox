@@ -32,9 +32,9 @@ pub const ChronicleSink = struct {
     pending: std.ArrayList(Pending) = .empty,
     /// What `appendAll` is given, made from `pending` when it is called.
     entries: std.ArrayList(Journal.Entry) = .empty,
-    /// Records an append that failed took with it.
+    /// Records an append that failed took with it, or refused.
     lost: blackbox.Logger.Records = .fromRaw(0),
-    /// Why the last append failed, until one succeeds.
+    /// Why the last batch, or a record of it, was lost, until one is appended whole.
     failure: ?Journal.AppendError = null,
 
     pub const Options = struct {
@@ -67,16 +67,18 @@ pub const ChronicleSink = struct {
         self.* = undefined;
     }
 
-    /// Why the last append failed, while the next has not succeeded: its records were lost
+    /// Why the last append failed, until a batch is appended whole: its records were lost
     /// (`lostRecords`) and the flush that tried counted as the sink's failure
-    /// (`Logger.sinkStatus`). A journal latched by a failed write refuses every later append.
+    /// (`Logger.sinkStatus`). A record the journal refuses for its own sake, one longer than
+    /// `Journal.Options.max_record_bytes`, is lost alone, and the others of its batch are appended. A
+    /// journal latched by a failed write refuses every later append.
     /// Read while nothing logs to the sink: a queued logger is stopped first. `Logger.sinkStatus` is
     /// for a program that is still logging.
     pub fn appendFailure(self: *const ChronicleSink) ?Journal.AppendError {
         return self.failure;
     }
 
-    /// The records failed appends took with them, in all. Read while nothing logs to the sink, as
+    /// The records failed appends took with them, and those the journal refused, in all. Read while nothing logs to the sink, as
     /// `appendFailure` is.
     pub fn lostRecords(self: *const ChronicleSink) blackbox.Logger.Records {
         return self.lost;
@@ -106,7 +108,8 @@ pub const ChronicleSink = struct {
         try self.append(io);
     }
 
-    /// Appends what waits, in one batch. A failure loses the batch, counted and kept.
+    /// Appends what waits, in one batch. A failure loses the batch, counted and kept, but for a record
+    /// refused for its own sake, which is lost alone.
     fn append(self: *ChronicleSink, io: Io) Sink.WriteError!void {
         if (self.pending.items.len == 0) return;
         defer {
@@ -114,15 +117,30 @@ pub const ChronicleSink = struct {
             self.bytes.clearRetainingCapacity();
         }
         self.entries.clearRetainingCapacity();
-        self.entries.ensureTotalCapacity(self.gpa, self.pending.items.len) catch return self.lose(error.OutOfMemory);
+        self.entries.ensureTotalCapacity(self.gpa, self.pending.items.len) catch return self.lose(error.OutOfMemory, self.pending.items.len);
         for (self.pending.items) |p| self.entries.appendAssumeCapacity(.{ .at = p.at, .event = .{ .bytes = self.bytes.items[p.start..][0..p.len] } });
-        _ = self.journal.appendAll(io, self.entries.items, .{ .commit = self.options.commit }) catch |err| return self.lose(err);
+        _ = self.journal.appendAll(io, self.entries.items, .{ .commit = self.options.commit }) catch |err| switch (err) {
+            error.RecordTooLarge, error.NotRoundTrippable => return self.appendEach(io),
+            else => return self.lose(err, self.entries.items.len),
+        };
         self.failure = null;
     }
 
-    /// The batch waiting, lost to `err`: counted, the cause kept, the flush failed.
-    fn lose(self: *ChronicleSink, err: Journal.AppendError) Sink.WriteError {
-        self.lost = self.lost.add(.fromRaw(self.pending.items.len)) catch .fromRaw(std.math.maxInt(u64));
+    /// Appends the entries of a refused batch, of which the journal took none, one at a time: it refuses
+    /// the record the batch was refused for again, and takes the others.
+    fn appendEach(self: *ChronicleSink, io: Io) Sink.WriteError!void {
+        var result: Sink.WriteError!void = {};
+        for (self.entries.items) |entry| {
+            _ = self.journal.appendAll(io, &.{entry}, .{ .commit = self.options.commit }) catch |err| {
+                result = self.lose(err, 1);
+            };
+        }
+        return result;
+    }
+
+    /// `count` records waiting, lost to `err`: counted, the cause kept, the flush failed.
+    fn lose(self: *ChronicleSink, err: Journal.AppendError, count: usize) Sink.WriteError {
+        self.lost = self.lost.add(.fromRaw(count)) catch .fromRaw(std.math.maxInt(u64));
         self.failure = err;
         return if (err == error.Canceled) error.Canceled else error.WriteFailed;
     }

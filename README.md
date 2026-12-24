@@ -106,7 +106,8 @@ drain on a task of its own runs `Logger.drain` there and ends it before `deinit`
 `blackbox_jsonl` (made by `jsonl` in blackbox's `build.zig`, over strand) writes each record as one
 JSON object on one line, in the shape Go's `slog` JSON handler writes: `time`, `level`, `scope`,
 `msg`, the fields as members, then `trace` and `span`. Whatever bytes a field holds, the line is
-JSON (bytes that are not UTF-8 become U+FFFD), and a text the record's limit cut ends in `…`. The
+JSON (bytes that are not UTF-8 become U+FFFD), and a text the record's limit cut ends in `…`. A field
+named as a member the record has already is written with a number after its name (`level_2`). The
 sink writes to any `*std.Io.Writer`, or appends to a file it opens again on `reopen`, for
 logrotate's rename-and-signal convention. It writes at the file's end as it is each time, under the
 file's advisory lock where one can be had, so several programs may append to one file. A file whose
@@ -167,9 +168,9 @@ for (0..10) |n| log.info(io, "ran", .{ .n = n });
 ```
 <!-- END GENERATED -->
 
-A failed append loses its batch: the records are counted (`lostRecords`), the cause kept
-(`appendFailure`), and the sink's failure counted by the logger (`Logger.sinkStatus`). The sink's two
-are read while nothing logs to it; the logger's at any time.
+A failed append loses its batch, and a record longer than the journal takes is lost alone: the records
+are counted (`lostRecords`), the cause kept (`appendFailure`), and the sink's failure counted by the
+logger (`Logger.sinkStatus`). The sink's two are read while nothing logs to it; the logger's at any time.
 
 ## Stability
 

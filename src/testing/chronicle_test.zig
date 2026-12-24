@@ -228,6 +228,52 @@ test "chronicle: a journal that refuses appends loses the batch, counted, its ca
     try expect.equal(@as(u64, 2), logger.sinkStatus(0).failures.raw());
 }
 
+test "chronicle: a record costs none of the others in its batch, by a repeated name or by its length" {
+    const io = testing.io;
+    var ws: Workspace = .{};
+    try ws.init();
+    defer ws.deinit();
+    const journal = try Journal.open(testing.allocator, io, ws.path, .{ .max_record_bytes = .fromRaw(1024) });
+    defer journal.deinit(io);
+    var sink: ChronicleSink = .init(testing.allocator, journal, .{});
+    defer sink.deinit();
+    var logger: blackbox.Logger = try .init(testing.allocator, &.{&sink.sink}, .{ .delivery = .{ .queued = .{} } });
+    defer logger.deinit(io);
+    // The drain's state, set by hand: records queue, and each `flush` renders them in one turn.
+    logger.core.state.store(.running, .seq_cst);
+    defer logger.core.state.store(.stopped, .seq_cst);
+    const log = logger.scoped(.app);
+    log.info(io, "a", .{});
+    log.info(io, "b", .{ .level = 3 });
+    log.info(io, "c", .{});
+    logger.flush(io);
+    try expect.equal(@as(u64, 3), (try journal.lastSeq(io)).raw());
+    try expect.equal(@as(u64, 0), sink.lostRecords().raw());
+    try expect.equal(@as(?Journal.AppendError, null), sink.appendFailure());
+
+    const long: [2000]u8 = @splat('x');
+    log.info(io, "d", .{});
+    log.info(io, "too long", .{ .body = &long });
+    log.info(io, "e", .{});
+    logger.flush(io);
+    try expect.equal(@as(u64, 5), (try journal.lastSeq(io)).raw());
+    try expect.equal(@as(u64, 1), sink.lostRecords().raw());
+    try expect.equal(@as(?Journal.AppendError, error.RecordTooLarge), sink.appendFailure());
+    try expect.equal(@as(u64, 1), logger.sinkStatus(0).failures.raw());
+    // The next batch whole: nothing fails any more.
+    log.info(io, "f", .{});
+    logger.flush(io);
+    try expect.equal(@as(?Journal.AppendError, null), sink.appendFailure());
+    const batch = try records(journal);
+    defer batch.deinit();
+    try expect.equal(@as(usize, 6), batch.records().len);
+    for (batch.records(), "abcdef") |r, name| {
+        const parsed = try strand.json.parseStdValue(testing.allocator, r.event.bytes, .{});
+        defer parsed.deinit();
+        try testing.expectEqualStrings(&.{name}, parsed.value.object.get("msg").?.string);
+    }
+}
+
 test "chronicle: a record's time in whole milliseconds, rounded down, and a failure forgotten once an append succeeds" {
     const io = testing.io;
     var ws: Workspace = .{};
