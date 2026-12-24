@@ -25,11 +25,11 @@ Out, by decision:
 ## Records
 
 **A callsite is made once, at compile time.** Each `log.info(io, "message", fields)` instantiates a
-static `Site`: level, scope, message, field names and kinds, and an encoder generated for the field
-struct's type. A record is the site's pointer, a wall-clock timestamp, the span ids and the field values
-packed into a small binary form; strings and `format` output are copied in, cut past `max_record` (16
-KiB) and marked as cut, and a field that does not fit even so is left out. Nothing is formatted to text
-at the call when queued, and a record is encoded once however many sinks render it. A record below its
+static `Site`, its level, scope and message, and an encoder generated for the field struct's type. A
+record is the site's pointer, a wall-clock timestamp, the span ids and the fields, each the address of its
+name, its kind and its value in a small binary form; strings and `format` output are copied in, cut past `max_record` (16
+KiB) and marked as cut, and a field that does not fit even so is left out. Nothing else is formatted to
+text at the call when queued, and a record is encoded once however many sinks render it. A record below its
 scope's floor is not compiled; the floors are std's own (`std_options.log_level`, `log_scope_levels`),
 with std's `debug` admitting `trace`. A span is a value that carries its scope, so a record logged
 through one is held to that scope's floor at run time, and not compiled below the lowest floor of all.
@@ -63,7 +63,7 @@ records to the sinks.
   when it is empty and a producer when it is full. It holds twice `max_record` at least, as a producer's
   ring does, so an empty one has room for any record wherever its end falls. A full queue blocks the
   caller, a cancel of it waiting until the call returns, or drops the record, by option; drops are
-  counted and written as a record of their own when there is room, so a gap says so.
+  counted, and the drain's next turn writes how many as a record of their own, so a gap says so.
 - **A producer's own ring** (`logger.producer`) is single-producer and lock-free; the task that made it
   logs through it and passes it where it goes. The drain merges the rings and the shared queue by
   timestamp each turn, so each producer's order is kept. `release` renders what is queued, as `flush` does,
@@ -77,8 +77,8 @@ records to the sinks.
   are flushed again, so nothing waits in a sink when the logger is freed. The chronicle sink appends a
   turn's records in one batch, one sync for the turn.
 
-A log call never fails: a sink's failure is counted in `status()` with its first error, written as a record
-to the other sinks, and the sink is tried again at the next record. A log call protects its write from
+A log call never fails: a sink's failure is counted, its first error kept (`Logger.sinkStatus`), written as a
+record to the other sinks, and the sink is tried again at the next record. A log call protects its write from
 cancellation, so a canceled task never leaves half a line. A failed write leaves none either: a line goes
 into the writer's buffer whole or not at all, and one longer than the buffer that breaks off is ended
 before the next (`Lines`). `drain` sees a cancel between turns, records

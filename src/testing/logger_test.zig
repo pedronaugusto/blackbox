@@ -900,7 +900,7 @@ fn stress(logger: *Logger, io: Io, t: usize, own: bool) void {
 
 test "logger: under threads, every record once and in each task's order, the drain stopped mid-way" {
     // The races between one atomic and the next that a simulated schedule cannot reach, run on
-    // real threads (and under ThreadSanitizer in the release tier's hardened job).
+    // real threads (and under ThreadSanitizer by `bay hardened-tsan`).
     const io = testing.io;
     for (0..4) |round| {
         var c: Collect = .init(testing.allocator);

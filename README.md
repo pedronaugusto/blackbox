@@ -174,6 +174,28 @@ A failed append loses its batch, and a record longer than the journal takes is l
 are counted (`lostRecords`), the cause kept (`appendFailure`), and the sink's failure counted by the
 logger (`Logger.sinkStatus`). The sink's two are read while nothing logs to it; the logger's at any time.
 
+## Scope
+
+- It carries trace and span ids in W3C Trace Context's shapes, and neither reads nor writes a
+  `traceparent` header, nor exports OTLP.
+- It keeps no metrics: a count or a timing is a field of a record.
+- It neither samples nor limits rates: levels and scopes filter.
+- It rotates no file by size or time: `reopen` follows an external rotation, and a chronicle journal
+  is kept in segments.
+- It reads no log back, and no environment: the text sink's colour is the caller's to choose.
+
+## Testing
+
+Development runs through bay. `bay test` runs the suite and the examples above, `bay lint` the source
+checks. Delivery is tested under shakedown's simulated schedules, where every record is rendered once per
+sink or counted as dropped, in each task's order, wherever the drain stops, and again on real threads.
+The encoder and the sinks are tested on generated values, whatever bytes a field holds, a program with
+scope floors of its own is run, and each way to log a secret is compiled to be refused.
+
+[CI](.github/workflows/ci.yml) runs the suite on Linux, macOS and Windows for every change. The release
+and nightly runs add the optimized modes, and the nightly one more systems and the fuzzer over the
+generated values. `bay hardened-tsan` runs the suite under ThreadSanitizer.
+
 ## Stability
 
 blackbox is 0.x and tracks Zig 0.17.x. A breaking change comes only in a minor release (0.1 to
