@@ -217,11 +217,13 @@ fn WideOf(comptime T: type) type {
     return if (@typeInfo(T) == .@"enum") T.Representation else T;
 }
 
+/// The bytes `v` prints. The writer never fails, so an error is the value's own `format`'s: what it wrote
+/// before counts, and `printed`, which meets the error too, marks the text cut.
 fn counted(comptime format: []const u8, v: anytype) usize {
     var buffer: [64]u8 = undefined;
     var d: std.Io.Writer.Discarding = .init(&buffer);
     d.writer.print(format, .{v}) catch |err| switch (err) {
-        error.WriteFailed => aegis.assert.never("blackbox: a discarding writer failed"),
+        error.WriteFailed => {},
     };
     return @intCast(d.fullCount());
 }
@@ -373,7 +375,7 @@ pub const Value = union(Kind) {
     null,
 };
 
-/// A text value; `cut` when the record's limit cut it.
+/// A text value; `cut` when the record's limit cut it, or its `format` failed before its end.
 pub const Text = struct { bytes: []const u8, cut: bool };
 
 /// The fields of an encoded payload, in order.
@@ -499,6 +501,21 @@ test "a formatted value past the limit is cut and marked" {
     const took = it.next().?.value.text;
     try testing.expectEqualStrings("1ms", took.bytes);
     try testing.expect(took.cut);
+}
+
+test "a format that fails leaves what it wrote, marked cut, and the fields after it" {
+    const Failing = struct {
+        pub fn format(_: @This(), w: *std.Io.Writer) std.Io.Writer.Error!void {
+            try w.writeAll("part");
+            return error.WriteFailed;
+        }
+    };
+    var buffer: [256]u8 = undefined;
+    var it = roundTrip(.{ .value = Failing{}, .after = 1 }, 256, &buffer);
+    const value = it.next().?.value.text;
+    try testing.expectEqualStrings("part", value.bytes);
+    try testing.expect(value.cut);
+    try expect.equal(@as(u64, 1), it.next().?.value.uint);
 }
 
 test "fields that do not fit the limit are left out, and the rest marked cut" {
