@@ -9,6 +9,11 @@
 //! serves the turn under the journal's `.always` and none is paid per record under `.on_segment`.
 //! A batch that grows past `Options.batch_bytes` is appended before the turn ends. The journal is
 //! the caller's: opened before the logger and finished and closed after it.
+//!
+//! chronicle says through `std.log` what it does not return, such as an index beside the journal that
+//! could not be written, and may say it inside an append. So a logger with this sink is not the one
+//! `blackbox.std_log` routes `std.log` to (`Sink`): a program that wants both gives `std.log` a logger of
+//! its own.
 const std = @import("std");
 const aegis = @import("aegis");
 const almanac = @import("almanac");

@@ -1,5 +1,9 @@
 //! A sink renders records. An implementation embeds a `Sink` and recovers itself from it with
 //! `@fieldParentPtr`; the logger calls it under that sink's own lock, one record at a time.
+//!
+//! A sink never logs to the logger that calls it, itself or by what it calls, nor through `std.log`
+//! where that is routed to the logger: the call would wait for the locks its own task holds. A sink over
+//! code that logs through `std.log` goes with a logger that is not `std_log`'s.
 const Sink = @This();
 const std = @import("std");
 const Record = @import("Record.zig");

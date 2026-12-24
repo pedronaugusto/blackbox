@@ -15,8 +15,8 @@
 //! leaves half a record; the cancellation stays pending for its next cancellation point.
 //!
 //! A value's `format` runs once to be measured and again as its record is written, that time under the
-//! queue's or the scratch buffer's lock, so a `format` never logs to the logger it is logged with, nor
-//! through `std.log` routed there.
+//! queue's or the scratch buffer's lock, and a sink runs under its own, so neither ever logs to the
+//! logger it is called by, nor through `std.log` routed there.
 const Core = @This();
 const std = @import("std");
 const Io = std.Io;

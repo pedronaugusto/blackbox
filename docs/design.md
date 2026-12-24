@@ -38,6 +38,11 @@ through one is held to that scope's floor at run time, and not compiled below th
 logged to the same logger would wait for its own call, and a slow one holds up every other caller. One that
 fails for a reason of its own costs the rest of its text: what it wrote is kept, marked as cut.
 
+**A sink does not log either**, for the same reason: it runs under its own lock. A call from within a sink
+cannot be told from another task's, since a task has no name an `Io` gives and a thread is not one, so the
+rule is the sink's to keep. chronicle logs through `std.log` inside an append, so a logger with the
+chronicle sink is not the one `std.log` is routed to.
+
 **Clocks.** `Record.at` is the wall clock as almanac's `Timestamp`. A span's duration is measured on the
 monotonic clock, so a wall-clock step never makes it wrong or negative.
 
