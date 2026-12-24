@@ -23,6 +23,7 @@ All notable changes to blackbox are documented here. The format follows
 ### Changed
 
 - `Logger.deinit` stops the drain the logger started, then frees.
+- `Producer.release` renders what is queued and returns with the ring freed. With a drain running it left both to the drain's next turn, which read and freed the ring after the allocator given to `Logger.producer` could be gone.
 - A field named as a member its record has already (`level`, `msg`, or one a span was given twice) is written in JSON Lines and in a journal with a number after its name, `level_2`, where the line had two members of one name.
 
 ### Fixed

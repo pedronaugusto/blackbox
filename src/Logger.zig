@@ -25,6 +25,8 @@ core: Core,
 /// Private: the task `start` made, until `stop` joins it.
 drainer: ?Io.Future(Io.Cancelable!void) = null,
 
+/// `gpa` is used until `deinit`, by the tasks that make producers too: a logger whose producers several
+/// threads make takes one that is safe for them.
 pub fn init(gpa: Allocator, sinks: []const *Sink, options: Options) error{OutOfMemory}!Logger {
     return .{ .core = try .init(gpa, sinks, options) };
 }
@@ -77,7 +79,8 @@ pub fn setLevel(logger: *Logger, level: Level) void {
 
 /// A ring of the calling task's own, of `capacity` bytes (at least twice `max_record`, which a
 /// smaller one is rounded up to), which the drain reads with no lock. The task logs through it and
-/// hands it on as it hands on a span; `release` gives it back.
+/// hands it on as it hands on a span; `release` gives it back. `gpa` holds the ring, and is not used once
+/// `release` has returned.
 pub fn producer(logger: *Logger, io: Io, gpa: Allocator, capacity: aegis.units.Bytes(u32)) error{OutOfMemory}!Producer {
     return .{ .ring = try logger.core.addRing(io, gpa, capacity) };
 }

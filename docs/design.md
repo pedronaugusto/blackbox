@@ -61,7 +61,8 @@ records to the sinks.
   counted and written as a record of their own when there is room, so a gap says so.
 - **A producer's own ring** (`logger.producer`) is single-producer and lock-free; the task that made it
   logs through it and passes it where it goes. The drain merges the rings and the shared queue by
-  timestamp each turn, so each producer's order is kept.
+  timestamp each turn, so each producer's order is kept. `release` renders what is queued, as `flush` does,
+  and returns with the ring freed: a ring may come from an arena its task ends with.
 - **When no drain runs**, before `drain` starts and after it returns, a queued call renders at the call:
   the drain publishes its state in an atomic every queued call reads, so a call never waits for a drain
   that is not coming and nothing is stranded at exit. A call that finds no drain renders what the queues

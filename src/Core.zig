@@ -448,29 +448,16 @@ pub fn renderOwn(core: *Core, io: Io, p: *Ring) void {
     if (rendered) core.flushSinks(io);
 }
 
-/// Releases a producer: the drain renders what it holds and frees it, or with no drain running,
-/// its owner does now.
+/// Releases a producer: renders what is queued, its ring's records among them, and frees the ring before
+/// this returns, so what the ring was allocated from may go next.
 pub fn release(core: *Core, io: Io, p: *Ring) void {
     {
         var shared = core.shared.acquireUncancelable(io);
         defer shared.deinit(io);
-        if (core.state.load(.seq_cst) == .running) {
-            p.released = true;
-            core.work.signal(io);
-            return;
-        }
+        p.released = true;
     }
-    core.renderOwn(io, p);
-    {
-        var shared = core.shared.acquireUncancelable(io);
-        defer shared.deinit(io);
-        const list = &shared.value().rings;
-        for (list.items, 0..) |item, i| if (item == p) {
-            _ = list.swapRemove(i);
-            break;
-        };
-    }
-    p.destroy();
+    // A turn of the drain's may take the ring first: it has freed it by the time this one begins.
+    core.turn(io, .ordinary);
 }
 
 /// Renders queued records until canceled; then takes one last turn, which marks the drain stopped
@@ -511,7 +498,7 @@ fn waitWork(core: *Core, io: Io) Io.Cancelable!void {
 fn pending(core: *const Core, shared: *const Shared) bool {
     _ = core;
     if (shared.head != shared.tail) return true;
-    for (shared.rings.items) |p| if (p.holds() or p.released) return true;
+    for (shared.rings.items) |p| if (p.holds()) return true;
     return false;
 }
 
@@ -711,7 +698,8 @@ pub const Ring = struct {
     head: aegis.Atomic(Position) = .init(.fromRaw(0)),
     /// The owner's: what it has written.
     tail: aegis.Atomic(Position) = .init(.fromRaw(0)),
-    /// Set by `release`, under the shared queue's lock: the owner writes no more.
+    /// Set by `release`, under the shared queue's lock: the owner writes no more, and the next turn
+    /// frees the ring.
     released: bool = false,
 
     /// A position in a ring: bytes ever written to it.

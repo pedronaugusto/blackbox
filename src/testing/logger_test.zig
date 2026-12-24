@@ -315,6 +315,31 @@ test "logger: deinit renders what was queued and joins the drain" {
     }
 }
 
+test "logger: a producer's ring is rendered and freed when release returns, the drain running" {
+    const io = testing.io;
+    var c: Collect = .init(testing.allocator);
+    defer c.deinit();
+    // The drain is slow over the record, and has the ring in hand when it is released.
+    c.takes = .fromMilliseconds(20);
+    var given: Io.Event = .unset;
+    c.given = &given;
+    var logger: Logger = try .init(testing.allocator, &.{&c.sink}, .{ .delivery = .{ .queued = .{} } });
+    defer logger.deinit(io);
+    try logger.start(io);
+    while (!logger.core.draining()) io.sleep(.fromMicroseconds(10), .awake) catch {};
+    // The ring's own allocator, gone before the logger is.
+    var counting: testing.FailingAllocator = .init(testing.allocator, .{});
+    const producer = try logger.producer(io, counting.allocator(), .literal("4KiB"));
+    producer.scoped(.app).info(io, "one", .{ .seq = 1 });
+    given.waitUncancelable(io);
+    producer.scoped(.app).info(io, "two", .{ .seq = 2 });
+    producer.release(io);
+    try expect.equal(counting.allocations, counting.deallocations);
+    logger.stop(io);
+    try expect.equal(@as(usize, 2), c.seen.items.len);
+    for (c.seen.items, 1..) |seen, seq| try expect.equal(@as(u64, seq), seen.seq);
+}
+
 test "logger: stop twice" {
     const io = testing.io;
     var c: Collect = .init(testing.allocator);
@@ -533,8 +558,8 @@ const Run = struct {
     settle: bool,
     /// Records rendered before the drain was canceled.
     before_stop: usize = 0,
-    /// Set once the run has looked: a task holds its producer until then, so no release wakes the
-    /// drain for it.
+    /// Set once the run has looked: a task holds its producer until then, so no release renders for
+    /// the drain.
     looked: bool = false,
     /// Records the tasks have written.
     written: usize = 0,
