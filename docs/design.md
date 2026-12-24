@@ -27,12 +27,13 @@ Out, by decision:
 **A callsite is made once, at compile time.** Each `log.info(io, "message", fields)` instantiates a
 static `Site`, its level, scope and message, and an encoder generated for the field struct's type. A
 record is the site's pointer, a wall-clock timestamp, the span ids and the fields, each the address of its
-name, its kind and its value in a small binary form; strings and `format` output are copied in, cut past `max_record` (16
-KiB) and marked as cut, and a field that does not fit even so is left out. Nothing else is formatted to
-text at the call when queued, and a record is encoded once however many sinks render it. A record below its
-scope's floor is not compiled; the floors are std's own (`std_options.log_level`, `log_scope_levels`),
-with std's `debug` admitting `trace`. A span is a value that carries its scope, so a record logged
-through one is held to that scope's floor at run time, and not compiled below the lowest floor of all.
+name, its kind and its value in a small binary form; strings and `format` output are copied in, cut past
+`max_record` (16 KiB) and marked as cut, and a field that does not fit even so is left out. Nothing else is
+formatted to text at the call when queued, and a record is encoded once however many sinks render it. A
+record below its scope's floor is not compiled; the floors are std's own (`std_options.log_level`,
+`log_scope_levels`), with std's `debug` admitting `trace`. A span is a value that carries its scope, so a
+record logged through one is held to that scope's floor at run time, and not compiled below the lowest
+floor of all.
 
 **A field's `format` does not log.** It runs as the record is written, with the logger locked, so one that
 logged to the same logger would wait for its own call, and a slow one holds up every other caller. One that
@@ -75,7 +76,8 @@ records to the sinks.
 - **Sinks are flushed after each batch:** after a drain turn that rendered anything, after a record
   rendered at the call, and by `Logger.flush`. A flush that fails is reported to the other sinks, which
   are flushed again, so nothing waits in a sink when the logger is freed. The chronicle sink appends a
-  turn's records in one batch, one sync for the turn.
+  turn's records in one batch, one sync for the turn; one the journal refuses for a record of it goes in
+  halves, so that record alone is lost.
 
 A log call never fails: a sink's failure is counted, its first error kept (`Logger.sinkStatus`), written as a
 record to the other sinks, and the sink is tried again at the next record. A log call protects its write from
@@ -129,4 +131,4 @@ without end takes at most two more turns; freeing a logger renders what was queu
 The encoder round trips every field kind and cuts texts to prefixes at any limit; whatever
 bytes a field holds, the text and JSON Lines sinks write one line, and strand reads the JSON back with
 numbers and texts as written. The chronicle sink appends a turn as one batch, counts a journal's
-refusal, and loses a record refused for its own sake alone.
+refusal, and loses a record refused for its own sake alone, appending the rest of its batch in halves.

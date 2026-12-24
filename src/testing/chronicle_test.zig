@@ -274,6 +274,36 @@ test "chronicle: a record costs none of the others in its batch, by a repeated n
     }
 }
 
+test "chronicle: a batch refused for one record goes in halves, not a record at a time" {
+    const io = testing.io;
+    var ws: Workspace = .{};
+    try ws.init();
+    defer ws.deinit();
+    const journal = try Journal.open(testing.allocator, io, ws.path, .{ .max_record_bytes = .fromRaw(1024) });
+    defer journal.deinit(io);
+    // An atomic batch names its first and last in each record it holds; one of a single record does not.
+    var sink: ChronicleSink = .init(testing.allocator, journal, .{ .commit = .atomic });
+    defer sink.deinit();
+    var logger: blackbox.Logger = try .init(testing.allocator, &.{&sink.sink}, .{ .delivery = .{ .queued = .{} } });
+    defer logger.deinit(io);
+    // The drain's state, set by hand: records queue, and `flush` renders them in one turn.
+    logger.core.state.store(.running, .seq_cst);
+    defer logger.core.state.store(.stopped, .seq_cst);
+    const log = logger.scoped(.app);
+    for (0..7) |n| log.info(io, "kept", .{ .n = n });
+    const long: [2000]u8 = @splat('x');
+    log.info(io, "too long", .{ .body = &long });
+    logger.flush(io);
+    try expect.equal(@as(u64, 1), sink.lostRecords().raw());
+    const batch = try records(journal);
+    defer batch.deinit();
+    try expect.equal(@as(usize, 7), batch.records().len);
+    for (batch.records(), 0..) |r, n| {
+        const named: ?[]const u8 = if (n < 4) "\"bf\":1,\"bl\":4" else if (n < 6) "\"bf\":5,\"bl\":6" else null;
+        if (named) |both| try testing.expect(std.mem.find(u8, r.bytes, both) != null) else try testing.expect(std.mem.find(u8, r.bytes, "\"bf\"") == null);
+    }
+}
+
 test "chronicle: a record's time in whole milliseconds, rounded down, and a failure forgotten once an append succeeds" {
     const io = testing.io;
     var ws: Workspace = .{};

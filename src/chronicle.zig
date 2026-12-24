@@ -83,8 +83,8 @@ pub const ChronicleSink = struct {
         return self.failure;
     }
 
-    /// The records failed appends took with them, and those the journal refused, in all. Read while nothing logs to the sink, as
-    /// `appendFailure` is.
+    /// The records failed appends took with them, and those the journal refused, in all. Read while
+    /// nothing logs to the sink, as `appendFailure` is.
     pub fn lostRecords(self: *const ChronicleSink) blackbox.Logger.Records {
         return self.lost;
     }
@@ -124,23 +124,24 @@ pub const ChronicleSink = struct {
         self.entries.clearRetainingCapacity();
         self.entries.ensureTotalCapacity(self.gpa, self.pending.items.len) catch return self.lose(error.OutOfMemory, self.pending.items.len);
         for (self.pending.items) |p| self.entries.appendAssumeCapacity(.{ .at = p.at, .event = .{ .bytes = self.bytes.items[p.start..][0..p.len] } });
-        _ = self.journal.appendAll(io, self.entries.items, .{ .commit = self.options.commit }) catch |err| switch (err) {
-            error.RecordTooLarge, error.NotRoundTrippable => return self.appendEach(io),
-            else => return self.lose(err, self.entries.items.len),
-        };
+        try self.appendRun(io, self.entries.items);
         self.failure = null;
     }
 
-    /// Appends the entries of a refused batch, of which the journal took none, one at a time: it refuses
-    /// the record the batch was refused for again, and takes the others.
-    fn appendEach(self: *ChronicleSink, io: Io) Sink.WriteError!void {
-        var result: Sink.WriteError!void = {};
-        for (self.entries.items) |entry| {
-            _ = self.journal.appendAll(io, &.{entry}, .{ .commit = self.options.commit }) catch |err| {
-                result = self.lose(err, 1);
-            };
-        }
-        return result;
+    /// Appends `run` in one batch. A journal that refuses one record of it takes none, so each half is
+    /// appended as `run` was: the record is lost alone, and the others cost a few batches more, not a
+    /// sync each.
+    fn appendRun(self: *ChronicleSink, io: Io, run: []const Journal.Entry) Sink.WriteError!void {
+        _ = self.journal.appendAll(io, run, .{ .commit = self.options.commit }) catch |err| switch (err) {
+            error.RecordTooLarge, error.NotRoundTrippable => {
+                if (run.len == 1) return self.lose(err, 1);
+                const first = self.appendRun(io, run[0 .. run.len / 2]);
+                const second = self.appendRun(io, run[run.len / 2 ..]);
+                try first;
+                return second;
+            },
+            else => return self.lose(err, run.len),
+        };
     }
 
     /// `count` records waiting, lost to `err`: counted, the cause kept, the flush failed.
