@@ -317,7 +317,7 @@ pub fn render(w: *Io.Writer, record: *const Record, options: JsonlSink.Options) 
     try w.writeAll("\",\"scope\":");
     try string(w, record.scope);
     try w.writeAll(",\"msg\":");
-    try string(w, record.message());
+    try text(w, record.message());
     var it = record.fields();
     var index: usize = 0;
     while (it.next()) |field| : (index += 1) {
@@ -405,11 +405,13 @@ fn value(w: *Io.Writer, v: blackbox.Value) Io.Writer.Error!void {
         },
         .bool => |b| try w.writeAll(if (b) "true" else "false"),
         .null => try w.writeAll("null"),
-        .text => |text| {
-            if (!text.cut) return string(w, text.bytes);
-            try stringThen(w, text.bytes, "…");
-        },
+        .text => |t| try text(w, t),
     }
+}
+
+/// A text as one JSON string, one that was cut ending in `…`.
+fn text(w: *Io.Writer, t: blackbox.Text) Io.Writer.Error!void {
+    return if (t.cut) stringThen(w, t.bytes, "…") else string(w, t.bytes);
 }
 
 /// `bytes` and `ending`, which needs no escape, as one JSON string: the content as strand escapes it,

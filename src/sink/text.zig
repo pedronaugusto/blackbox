@@ -4,7 +4,7 @@
 //!
 //! A value is written bare where it can be read back bare, else quoted with `\"`, `\\` and control
 //! bytes as `\x..`; a message's control bytes are escaped the same way, so a field cannot forge a
-//! line. A text the record's limit cut is quoted and followed by `…`. Colour is the caller's
+//! line. A text the record's limit cut is followed by `…`, a value's after its quotes. Colour is the caller's
 //! terminal mode; blackbox reads no environment.
 const std = @import("std");
 const almanac = @import("almanac");
@@ -88,7 +88,9 @@ pub fn render(w: *std.Io.Writer, record: *const Record, options: TextSink.Option
     try w.writeByte(' ');
     try w.writeAll(record.scope);
     try w.writeAll(": ");
-    try escaped(w, record.message());
+    const message = record.message();
+    try escaped(w, message.bytes);
+    if (message.cut) try w.writeAll("…");
     var it = record.fields();
     while (it.next()) |field| {
         try w.writeByte(' ');

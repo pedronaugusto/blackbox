@@ -48,7 +48,7 @@ const Collect = struct {
         if (c.given) |event| event.set(io);
         if (c.takes) |d| io.sleep(d, .awake) catch {};
         if (c.failing) return error.WriteFailed;
-        var seen: Seen = .{ .task = 0, .seq = 0, .level = record.level, .message = record.message(), .span = if (record.span) |s| s.raw() else null, .trace = if (record.trace) |t| t.raw() else null };
+        var seen: Seen = .{ .task = 0, .seq = 0, .level = record.level, .message = record.message().bytes, .span = if (record.span) |s| s.raw() else null, .trace = if (record.trace) |t| t.raw() else null };
         var it = record.fields();
         while (it.next()) |f| {
             if (std.mem.eql(u8, f.name, "task")) seen.task = f.value.uint;
@@ -148,6 +148,23 @@ test "logger: a text past max_record is cut, marked and counted" {
     logger.scoped(.app).info(io, "long", .{ .body = &long });
     try expect.equal(@as(u64, 1), logger.status().cut.raw());
     try testing.expect(std.mem.endsWith(u8, c.text(), "x\"…\n"));
+}
+
+test "logger: a std.log message past max_record ends in … as a field does" {
+    const io = testing.io;
+    var c: Collect = .init(testing.allocator);
+    defer c.deinit();
+    var logger: Logger = try .init(testing.allocator, &.{&c.sink}, .{ .max_record = .literal("1KiB") });
+    defer logger.deinit(io);
+    blackbox.std_log.install(&logger);
+    defer blackbox.std_log.uninstall();
+    const long: [2000]u8 = @splat('x');
+    blackbox.std_log.logFn(.info, .lib, "{s}", .{&long});
+    blackbox.std_log.logFn(.info, .lib, "{s}", .{long[0..5]});
+    try expect.equal(@as(u64, 1), logger.status().cut.raw());
+    var lines = std.mem.splitScalar(u8, c.text(), '\n');
+    try testing.expect(std.mem.endsWith(u8, lines.next().?, "x…"));
+    try testing.expect(std.mem.endsWith(u8, lines.next().?, " lib: xxxxx"));
 }
 
 /// `n` fields of a number each.

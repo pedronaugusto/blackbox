@@ -79,14 +79,16 @@ pub fn read(bytes: []const u8) Record {
     };
 }
 
-/// The record's message: its site's, or for a `std.log` record the text formatted at the call.
-pub fn message(record: *const Record) []const u8 {
-    if (!record.site.formatted) return record.site.message;
+/// The record's message: its site's, or for a `std.log` record the text formatted at the call, which
+/// the record's limit may have cut.
+pub fn message(record: *const Record) encode.Text {
+    const none: encode.Text = .{ .bytes = "", .cut = false };
+    if (!record.site.formatted) return .{ .bytes = record.site.message, .cut = false };
     var it: encode.Iterator = .{ .bytes = record.payload, .left = record.count };
-    const first = it.next() orelse return "";
+    const first = it.next() orelse return none;
     return switch (first.value) {
-        .text => |t| t.bytes,
-        else => "",
+        .text => |t| t,
+        else => none,
     };
 }
 
@@ -109,7 +111,7 @@ test "a header round trips" {
     try expect.equal(Level.warn, r.level);
     try expect.equal(@as(?ids.TraceId, null), r.trace);
     try expect.equal(@as(u64, 7), r.span.?.raw());
-    try std.testing.expectEqualStrings("slow", r.message());
+    try std.testing.expectEqualStrings("slow", r.message().bytes);
     var it = r.fields();
     try expect.equal(@as(u64, 12), it.next().?.value.uint);
 }

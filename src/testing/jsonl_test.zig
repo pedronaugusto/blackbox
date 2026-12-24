@@ -161,6 +161,23 @@ test "jsonl: a text the record's limit cut ends in … inside its string" {
     for (body[0 .. body.len - "…".len]) |b| try expect.equal(@as(u8, '"'), b);
 }
 
+test "jsonl: a std.log message the record's limit cut ends in … too" {
+    const io = testing.io;
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    var sink: JsonlSink = .init(&out.writer, .{});
+    var logger: blackbox.Logger = try .init(testing.allocator, &.{&sink.sink}, .{ .max_record = .literal("1KiB") });
+    defer logger.deinit(io);
+    blackbox.std_log.install(&logger);
+    defer blackbox.std_log.uninstall();
+    const long: [2000]u8 = @splat('x');
+    blackbox.std_log.logFn(.info, .lib, "{s}", .{&long});
+    const line = out.written();
+    const parsed = try strand.json.parseStdValue(testing.allocator, line[0 .. line.len - 1], .{});
+    defer parsed.deinit();
+    try testing.expect(std.mem.endsWith(u8, parsed.value.object.get("msg").?.string, "x…"));
+}
+
 fn readBack(_: void, case: *shakedown.Case) !void {
     const s = case.source;
     const gpa = case.gpa;
