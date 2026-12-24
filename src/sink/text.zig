@@ -4,8 +4,8 @@
 //!
 //! A value is written bare where it can be read back bare, else quoted with `\"`, `\\` and control
 //! bytes as `\x..`; a message's control bytes are escaped the same way, so a field cannot forge a
-//! line. A text the record's limit cut is followed by `…`, a value's after its quotes. Colour is the caller's
-//! terminal mode; blackbox reads no environment.
+//! line. A text the record's limit cut is followed by `…`, a value's after its quotes. Colour is the
+//! caller's terminal mode; blackbox reads no environment.
 const std = @import("std");
 const almanac = @import("almanac");
 const Sink = @import("../Sink.zig");
