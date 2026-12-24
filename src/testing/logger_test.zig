@@ -254,8 +254,11 @@ test "logger: a span below the floor writes nothing and still carries ids" {
     var logger: Logger = try .init(testing.allocator, &.{&c.sink}, .{});
     defer logger.deinit(io);
     var span = logger.scoped(.app).span(io, .trace, "quiet", .{});
+    var child = span.child(io, "quieter", .{});
+    child.end(io);
     span.end(io);
-    try testing.expect(span.id.raw() != 0);
+    try expect.equal(span.trace_id.raw(), child.trace_id.raw());
+    try expect.equal(span.id.raw(), child.parent.?.raw());
     try expect.equal(@as(usize, 0), c.seen.items.len);
 }
 

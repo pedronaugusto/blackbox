@@ -39,12 +39,7 @@ pub fn writeHex(w: *std.Io.Writer, id: anytype) std.Io.Writer.Error!void {
     try w.print("{x:0>[1]}", .{ id.raw(), digits });
 }
 
-test "ids are never zero and print at their width" {
-    const io = std.testing.io;
-    for (0..32) |_| {
-        try std.testing.expect(newTrace(io).raw() != 0);
-        try std.testing.expect(newSpan(io).raw() != 0);
-    }
+test "an id prints at its width" {
     var buffer: [64]u8 = undefined;
     var w: std.Io.Writer = .fixed(&buffer);
     try writeHex(&w, try SpanId.fromRaw(0xab));

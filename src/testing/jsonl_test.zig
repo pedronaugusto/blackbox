@@ -205,7 +205,7 @@ fn readBack(_: void, case: *shakedown.Case) !void {
     try expect.equal(n, o.get("n").?.integer);
     try expect.equal(u, try unsigned(o.get("u").?));
     try expectFloat(f, o.get("f").?);
-    const cut = logger.status().cut.raw() != 0;
+    const cut = !logger.status().cut.eql(.fromRaw(0));
     inline for (.{ .{ "bytes", bytes }, .{ "words", words } }) |pair| {
         const got = o.get(pair[0]).?.string;
         try testing.expect(std.unicode.utf8ValidateSlice(got));
@@ -504,7 +504,7 @@ test "jsonl: a record longer than the buffer that breaks off does not take the n
     defer logger.deinit(io);
     const body: [200]u8 = @splat('b');
     logger.scoped(.app).info(io, "broken off", .{ .body = &body });
-    try testing.expect(logger.sinkStatus(0).failures.raw() > 0);
+    try testing.expect(logger.sinkStatus(0).failures.compare(.fromRaw(0)) == .gt);
     disk.room = 10_000;
     logger.scoped(.app).info(io, "after", .{ .body = &body });
     var lines = std.mem.splitScalar(u8, disk.taken.written(), '\n');

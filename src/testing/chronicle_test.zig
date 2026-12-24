@@ -57,11 +57,12 @@ test "chronicle: a turn of the drain is one batch, each record the JSON Lines si
     const batch = try records(journal);
     defer batch.deinit();
     try expect.equal(@as(usize, 5), batch.records().len);
-    var last: i64 = 0;
+    // Past this file's writing, and each later than the one before.
+    var last: @TypeOf(batch.records()[0].at) = .fromRaw(1_700_000_000_000);
     for (batch.records(), 0..) |r, n| {
         // Each record at its own time, and its event the object alone, with no line break.
-        try testing.expect(r.at.raw() > last);
-        last = r.at.raw();
+        try testing.expect(r.at.compare(last) == .gt);
+        last = r.at;
         try testing.expect(std.mem.startsWith(u8, r.event.bytes, "{\"time\":") and std.mem.endsWith(u8, r.event.bytes, "}"));
         // One batch: every record names its first and last.
         try testing.expect(std.mem.find(u8, r.bytes, "\"bf\":1,\"bl\":5") != null);
@@ -73,7 +74,6 @@ test "chronicle: a turn of the drain is one batch, each record the JSON Lines si
         try testing.expectEqualStrings("ran", o.get("msg").?.string);
         try testing.expectEqualStrings("jobs", o.get("scope").?.string);
         try expect.equal(@as(i64, @intCast(n)), o.get("n").?.integer);
-        try testing.expect(r.at.raw() > 1_700_000_000_000);
     }
     // Read back from the disk, beside the writer: the same five records, whole lines.
     const reader = try Journal.open(testing.allocator, io, ws.path, .{ .access = .read });

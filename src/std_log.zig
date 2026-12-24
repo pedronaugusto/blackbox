@@ -36,7 +36,7 @@ pub fn uninstall() void {
     installed.store(null, .seq_cst);
     while (true) {
         const holding = calls.load(.seq_cst);
-        if (holding.raw() == 0) return;
+        if (holding.eql(.fromRaw(0))) return;
         calls.waitUncancelable(std.Options.debug_io, holding);
     }
 }
@@ -56,7 +56,7 @@ fn hold() ?*Logger {
 fn release() void {
     const before = calls.fetchSubWrapping(.fromRaw(1), .seq_cst);
     // `uninstall` waits only once it has cleared the logger.
-    if (before.raw() == 1 and installed.load(.seq_cst) == null) calls.wake(std.Options.debug_io, std.math.maxInt(u32));
+    if (before.eql(.fromRaw(1)) and installed.load(.seq_cst) == null) calls.wake(std.Options.debug_io, std.math.maxInt(u32));
 }
 
 /// `std_options.logFn`.
