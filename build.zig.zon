@@ -22,8 +22,8 @@
         // The chronicle sink's journal, for blackbox_chronicle: fetched when a build asks `chronicle`
         // for it.
         .chronicle = .{
-            .url = "git+https://github.com/pedronaugusto/chronicle?ref=v0.11.1#f12c048e848d365a96ccfcaa7626141cc3733d11",
-            .hash = "chronicle-0.11.1-cnph1JU1EgB819cxa9cnNiXuWv_ke6Ftiv7Ym0XzpV9p",
+            .url = "git+https://github.com/pedronaugusto/chronicle?ref=v0.12.1#5a2c96287f5e687c85a7b95329570cc08b952864",
+            .hash = "chronicle-0.12.1-cnph1L75FQDrb0z-yD179uZmsUATML5OBhTcGM8tebfQ",
             .lazy = true,
         },
     },
