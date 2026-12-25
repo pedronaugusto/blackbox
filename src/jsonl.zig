@@ -25,6 +25,7 @@ const aegis = @import("aegis");
 const almanac = @import("almanac");
 const blackbox = @import("blackbox");
 const strand = @import("strand");
+const input = @import("jsonl/input.zig");
 const Io = std.Io;
 const Sink = blackbox.Sink;
 const Record = blackbox.Record;
@@ -136,8 +137,8 @@ pub const JsonlSink = struct {
     /// Called once the logger no longer writes to it: a record that comes after fails, is counted, and
     /// does not open the file again.
     pub fn deinit(self: *JsonlSink, io: Io) void {
+        // glint-ignore: Z026 -- `flush` is where a program reads this error; the file closes all the same
         self.flush(io) catch |err| switch (err) {
-            // `flush` is where a program reads this error; the file closes all the same.
             error.WriteFailed => {},
         };
         switch (self.output) {
@@ -267,7 +268,11 @@ fn drainAtEnd(io_w: *Io.Writer, data: []const []const u8, splat: usize) Io.Write
 /// read, before the sink's first goes after it. The writer is at the file's end.
 fn endLastLine(o: *JsonlSink.Opened) Io.Writer.Error!void {
     const w = &o.writer;
-    if (w.pos != 0 and !try endsInBreak(w)) {
+    const ended = w.pos == 0 or (input.endsInBreak(w.file, w.io, w.pos) catch |e| {
+        w.err = e;
+        return error.WriteFailed;
+    });
+    if (!ended) {
         const n = w.file.writePositional(w.io, &.{"\n"}, w.pos) catch |err| switch (err) {
             // A pipe has no last line to end.
             error.Unseekable => 0,
@@ -279,19 +284,6 @@ fn endLastLine(o: *JsonlSink.Opened) Io.Writer.Error!void {
         w.pos += n;
     }
     o.joins = false;
-}
-
-/// Whether the byte before the writer's place is a line break; false where it cannot be read.
-fn endsInBreak(w: *Io.File.Writer) Io.Writer.Error!bool {
-    var last: [1]u8 = undefined;
-    const n = w.file.readPositional(w.io, &.{&last}, w.pos - 1) catch |err| switch (err) {
-        error.Canceled => |e| {
-            w.err = e;
-            return error.WriteFailed;
-        },
-        else => return false,
-    };
-    return n == 1 and last[0] == '\n';
 }
 
 /// A record as the line `render` writes.

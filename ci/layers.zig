@@ -11,7 +11,7 @@ pub const layers: []const gantry.rules.Layer = &.{
     .{ .name = "logger", .patterns = &.{ "src/Logger.zig", "src/std_log.zig" } },
     .{ .name = "root", .patterns = &.{"src/blackbox.zig"} },
     // blackbox_jsonl: a module of its own over blackbox's, which it reaches by its name.
-    .{ .name = "jsonl", .patterns = &.{"src/jsonl.zig"} },
+    .{ .name = "jsonl", .patterns = &.{ "src/jsonl/input.zig", "src/jsonl.zig" } },
     // blackbox_chronicle: over blackbox's module and blackbox_jsonl's renderer, by their names.
     .{ .name = "chronicle", .patterns = &.{"src/chronicle.zig"} },
 };
@@ -55,6 +55,7 @@ pub const required = [_][]const u8{
     "src/Span.zig",
     "src/std_log.zig",
     "src/blackbox.zig",
+    "src/jsonl/input.zig",
     "src/jsonl.zig",
     "src/chronicle.zig",
 };

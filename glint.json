@@ -1,6 +1,13 @@
 {
   "seams": [
     {
+      "file": "src/jsonl/input.zig",
+      "rules": [
+        "A009"
+      ],
+      "reason": "the sink reads one byte of the file it writes, the last, and only compares it with a line break"
+    },
+    {
       "file": "src/Record.zig",
       "rules": [
         "P007"
