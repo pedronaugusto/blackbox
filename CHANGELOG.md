@@ -5,6 +5,8 @@ All notable changes to blackbox are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-25
+
 ### Breaking
 
 - The modules `blackbox_jsonl` and `blackbox_chronicle` are made when a build asks for them: `@import("blackbox").jsonl(dependency) orelse return` in `build.zig`, in place of `dependency.module("blackbox_jsonl")`, and `@import("blackbox").chronicle(dependency) orelse return`, in place of `dependency.module("blackbox_chronicle")`. Each fetches what it needs on the first ask, and a program that uses `blackbox` alone fetches neither strand nor chronicle. The names a program imports are the same.
@@ -24,6 +26,7 @@ All notable changes to blackbox are documented here. The format follows
 
 ### Changed
 
+- Pins aegis 0.6.0, almanac 0.2.0, strand 0.18.0 and chronicle 0.13.0.
 - `Logger.deinit` stops the drain the logger started, then frees.
 - `Producer.release` renders what is queued and returns with the ring freed. With a drain running it left both to the drain's next turn, which read and freed the ring after the allocator given to `Logger.producer` could be gone.
 - A field named as a member its record has already (`level`, `msg`, or one a span was given twice) is written in JSON Lines and in a journal with a number after its name, `level_2`, where the line had two members of one name.
