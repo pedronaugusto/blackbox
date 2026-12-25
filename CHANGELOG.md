@@ -9,7 +9,9 @@ All notable changes to blackbox are documented here. The format follows
 
 - The modules `blackbox_jsonl` and `blackbox_chronicle` are made when a build asks for them: `@import("blackbox").jsonl(dependency) orelse return` in `build.zig`, in place of `dependency.module("blackbox_jsonl")`, and `@import("blackbox").chronicle(dependency) orelse return`, in place of `dependency.module("blackbox_chronicle")`. Each fetches what it needs on the first ask, and a program that uses `blackbox` alone fetches neither strand nor chronicle. The names a program imports are the same.
 - `JsonlSink.close` is gone: `flush(io)` for the error, `deinit(io)` to close.
-- `JsonlSink.Appended.opened` and `.failure` are gone: `Appended.state`, which is `.open`, `.failed` with the error, or `.closed`.
+- `JsonlSink.Appended.opened` and `JsonlSink.Appended.failure` are gone: `JsonlSink.Appended.state`, which is `.open`, `.failed` with the error, or `.closed`.
+- `JsonlSink.Opened` has one more field, `joins`, private to the sink.
+- `Span.begin` takes its scope's compile-time floor after the scope's name, and `Span` holds it as `floor`. A program that opens its spans through a scope's `span` changes nothing.
 - `Record.message` returns a `Text`, whose `cut` says that the record's limit cut a `std.log` message: a sink that wrote `record.message()` writes `record.message().bytes`, and a mark where `cut` is set.
 - `ChronicleSink.appendFailure` returns chronicle 0.13's wider `AppendError`.
 - A span's `parent` is written as every id is, 16 hex digits, the text its parent's own record has for `span`: a string in JSON Lines and in a chronicle journal, where it was a decimal number.
