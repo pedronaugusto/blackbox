@@ -61,8 +61,8 @@ pub fn start(logger: *Logger, io: Io) Io.ConcurrentError!void {
 /// through the same queue or producer.
 pub fn stop(logger: *Logger, io: Io) void {
     const drainer = if (logger.drainer) |*future| future else return;
+    // glint-ignore: Z026 -- cancelled is the drain's one end
     drainer.cancel(io) catch |err| switch (err) {
-        // The drain's one end.
         error.Canceled => {},
     };
     logger.drainer = null;
