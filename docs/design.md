@@ -14,13 +14,14 @@ sinks for text (logfmt's shape), JSON Lines and a chronicle journal; delivery at
 
 Out, by decision:
 
-- Trace context propagation (`traceparent`) and OTLP export: no consumer yet; the ids already have
-  their shapes, so each adds as a sink or a header without reshaping.
 - Metrics: counters and histograms are an aggregation engine, not records.
 - Sampling and rate limiting: levels and scopes filter.
 - Rotation by size or time: chronicle is the family's rotated log; a JSON Lines file sink reopens its
   path after an external rotation.
 - Querying logs: chronicle's indexes and probe.
+
+Not there yet: trace context propagation (`traceparent`) and OTLP export. The ids already have their
+shapes, so each adds as a header or a sink without reshaping.
 
 ## Records
 
