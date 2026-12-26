@@ -197,10 +197,6 @@ pub fn dev(b: *std.Build, tools: type) void {
     examples.dependOn(&b.addRunArtifact(example).step);
     test_step.dependOn(examples);
     check.dependOn(&example.step);
-    tools.preflight.addCi(b, p, .{
-        .tests = test_step,
-        .hardened = .{ .fuzz_step = "test", .tsan_step = "test" },
-    });
     // A project that depends on blackbox by path, with nothing to fetch from: it takes `blackbox`,
     // and each sink from the function that makes it. A second project takes `blackbox` alone, built
     // with neither strand nor chronicle there, so a `build` that asked for one would fail it.
@@ -209,6 +205,10 @@ pub fn dev(b: *std.Build, tools: type) void {
         .program = p.path("ci/consumer.zig"),
         .modules = &.{"blackbox"},
         .functions = &.{ "jsonl", "chronicle" },
+    });
+    tools.preflight.addCi(b, p, .{
+        .tests = test_step,
+        .hardened = .{ .fuzz_step = "test", .tsan_step = "test" },
     });
 }
 

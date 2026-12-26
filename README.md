@@ -183,6 +183,7 @@ logger (`Logger.sinkStatus`). The sink's two are read while nothing logs to it; 
 - It rotates no file by size or time: `reopen` follows an external rotation, and a chronicle journal
   is kept in segments.
 - It reads no log back, and no environment: the text sink's colour is the caller's to choose.
+- It does not build for 32-bit x86.
 
 ## Testing
 
