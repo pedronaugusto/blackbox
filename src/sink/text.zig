@@ -15,6 +15,8 @@ const encode = @import("../encode.zig");
 const ids = @import("../ids.zig");
 const Terminal = std.Io.Terminal;
 
+/// Writes each record as one line for a person to read, in colour where the
+/// terminal takes it. The writer is the caller's, and outlives the sink.
 pub const TextSink = struct {
     sink: Sink = .{ .vtable = &vtable },
     writer: *std.Io.Writer,

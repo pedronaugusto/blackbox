@@ -27,6 +27,8 @@ const Record = blackbox.Record;
 /// The journal the sink appends to: one `chronicle.Raw` event per record.
 pub const Journal = chronicle.Journal(chronicle.Raw);
 
+/// Appends each record to a chronicle journal as an event, so logs are kept,
+/// synced and read back as any other events are.
 pub const ChronicleSink = struct {
     sink: Sink = .{ .vtable = &vtable },
     gpa: std.mem.Allocator,

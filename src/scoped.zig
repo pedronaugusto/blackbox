@@ -7,6 +7,9 @@ const Site = @import("Site.zig");
 const Span = @import("Span.zig");
 const options = @import("options.zig");
 
+/// The log calls of `scope`, one method a level, writing to the logger or
+/// the producer it is made from. A level below the scope's compile-time floor
+/// compiles to nothing.
 pub fn Scoped(comptime scope: @EnumLiteral()) type {
     return struct {
         target: Core.Target,

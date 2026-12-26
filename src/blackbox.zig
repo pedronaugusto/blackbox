@@ -19,6 +19,8 @@ pub const TextSink = @import("sink/text.zig").TextSink;
 pub const Lines = @import("sink/Lines.zig");
 pub const std_log = @import("std_log.zig");
 
+/// What glint replaces in a program that imports blackbox: `std.log`'s default
+/// output, whose records reach none of the sinks, by blackbox's.
 pub const lint_rules = .{
     .version = 2,
     .rules = .{

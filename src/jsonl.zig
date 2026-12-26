@@ -30,6 +30,8 @@ const Io = std.Io;
 const Sink = blackbox.Sink;
 const Record = blackbox.Record;
 
+/// Writes each record as one JSON object on a line of its own, to a writer or
+/// to a file it appends to and can open again after a log rotation.
 pub const JsonlSink = struct {
     sink: Sink = .{ .vtable = &vtable },
     output: Output,
