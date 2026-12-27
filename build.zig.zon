@@ -22,8 +22,8 @@
         // The chronicle sink's journal, for blackbox_chronicle: fetched when a build asks `chronicle`
         // for it.
         .chronicle = .{
-            .url = "git+https://github.com/pedronaugusto/chronicle?ref=v0.13.0#4dab2c46e9ad8ee5c577944be18941a0fd3595f3",
-            .hash = "chronicle-0.13.0-cnph1GarGQC0UirTZJmNslaZnaMHA42BOAxFRHSmxIF1",
+            .url = "git+https://github.com/pedronaugusto/chronicle?ref=v0.13.1#8e1ce984d0130110eb50309ea04f1be4effcc139",
+            .hash = "chronicle-0.13.1-cnph1AT6GQCRaVq53YcIFYSkx2dODGS8RsPP8uiA6ddr",
             .lazy = true,
         },
     },
@@ -35,8 +35,8 @@
     },
     .tools = .{
         .preflight = .{
-            .url = "git+https://github.com/pedronaugusto/preflight#2fb4dedb4bed3b32ec98f9f10e0afe2160b1410e",
-            .hash = "preflight-0.27.0-LX1ZwrmsSgAKcxJqkXSGYtsv90ri4Nz-p4pxGs3DFzeu",
+            .url = "git+https://github.com/pedronaugusto/preflight?ref=v0.27.0#20108539ee2c4f8aa85fb0b8ffa01a14c324d9b0",
+            .hash = "preflight-0.27.0-LX1ZwoLNSgCf2WZ4l8ALeXSCmGIRE4rEcjaSdLkoz5wa",
         },
     },
 }
