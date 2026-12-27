@@ -8,6 +8,7 @@ All notable changes to blackbox are documented here. The format follows
 ### Changed
 
 - Every name a module exports has a doc comment.
+- Pins chronicle 0.13.1.
 
 ## [0.2.0] - 2026-12-25
 
