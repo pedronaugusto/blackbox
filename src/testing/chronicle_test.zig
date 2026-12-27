@@ -3,7 +3,8 @@
 //! and counted.
 const std = @import("std");
 const testing = std.testing;
-const expect = @import("shakedown").expect;
+const shakedown = @import("shakedown");
+const expect = shakedown.expect;
 const blackbox = @import("blackbox");
 const sink_module = @import("blackbox_chronicle");
 const ChronicleSink = sink_module.ChronicleSink;
@@ -45,10 +46,19 @@ test "chronicle: a turn of the drain is one batch, each record the JSON Lines si
     // The drain's state, set by hand: records queue, and `flush` renders them in one turn.
     logger.core.state.store(.running, .seq_cst);
     const log = logger.scoped(.jobs);
-    // Two milliseconds apart, so each record's own time shows.
-    for (0..5) |n| {
-        log.info(io, "ran", .{ .n = n });
-        io.sleep(.fromMilliseconds(2), .awake) catch {};
+    // Each record at a time of its own, one of them earlier than the one before it: a system sets
+    // its clock back too.
+    var clock: shakedown.Clock = .init(io, .{});
+    const times = [_]struct { i64, []const u8 }{
+        .{ 1_767_225_600_001, "2026-01-01T00:00:00.001Z" },
+        .{ 1_767_225_600_003, "2026-01-01T00:00:00.003Z" },
+        .{ 1_767_225_600_002, "2026-01-01T00:00:00.002Z" },
+        .{ 1_767_225_601_250, "2026-01-01T00:00:01.250Z" },
+        .{ 1_767_225_660_999, "2026-01-01T00:01:00.999Z" },
+    };
+    for (times, 0..) |time, n| {
+        clock.stepReal(.fromNanoseconds(@as(i96, time[0]) * std.time.ns_per_ms));
+        log.info(clock.io(), "ran", .{ .n = n });
     }
     try expect.equal(@as(u64, 0), (try journal.lastSeq(io)).raw());
     logger.flush(io);
@@ -57,12 +67,9 @@ test "chronicle: a turn of the drain is one batch, each record the JSON Lines si
     const batch = try records(journal);
     defer batch.deinit();
     try expect.equal(@as(usize, 5), batch.records().len);
-    // Past this file's writing, and each later than the one before.
-    var last: @TypeOf(batch.records()[0].at) = .fromRaw(1_700_000_000_000);
-    for (batch.records(), 0..) |r, n| {
+    for (batch.records(), times, 0..) |r, time, n| {
         // Each record at its own time, and its event the object alone, with no line break.
-        try testing.expect(r.at.compare(last) == .gt);
-        last = r.at;
+        try expect.equal(time[0], r.at.raw());
         try testing.expect(std.mem.startsWith(u8, r.event.bytes, "{\"time\":") and std.mem.endsWith(u8, r.event.bytes, "}"));
         // One batch: every record names its first and last.
         try testing.expect(std.mem.find(u8, r.bytes, "\"bf\":1,\"bl\":5") != null);
@@ -71,6 +78,7 @@ test "chronicle: a turn of the drain is one batch, each record the JSON Lines si
         const parsed = try strand.json.parseStdValue(testing.allocator, r.event.bytes, .{});
         defer parsed.deinit();
         const o = parsed.value.object;
+        try testing.expectEqualStrings(time[1], o.get("time").?.string);
         try testing.expectEqualStrings("ran", o.get("msg").?.string);
         try testing.expectEqualStrings("jobs", o.get("scope").?.string);
         try expect.equal(@as(i64, @intCast(n)), o.get("n").?.integer);
