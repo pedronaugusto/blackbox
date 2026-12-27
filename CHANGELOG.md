@@ -5,6 +5,8 @@ All notable changes to blackbox are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-27
+
 ### Changed
 
 - Every name a module exports has a doc comment.
