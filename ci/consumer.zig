@@ -8,7 +8,7 @@ const blackbox = @import("blackbox");
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
     var stderr_buffer: [256]u8 = undefined;
-    var stderr = std.Io.File.stderr().writer(io, &stderr_buffer);
+    var stderr = std.Io.File.stderr().writerStreaming(io, &stderr_buffer);
     var text: blackbox.TextSink = .init(&stderr.interface, .{});
     var logger: blackbox.Logger = try .init(init.gpa, &.{&text.sink}, .{});
     defer logger.deinit(io);
