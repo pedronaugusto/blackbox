@@ -7,21 +7,26 @@ the implementation in this repository; change it with the code.
 ## Scope
 
 In: levels (`trace`, `debug`, `info`, `warn`, `err`), scopes as enum literals, a compile-time floor per
-scope and a run-time level per logger; typed fields from an anonymous struct (integers, floats,
-booleans, enums, errors, strings, optionals, aegis scalars, almanac's values, any type with `format`);
-spans with W3C Trace Context's id shapes (a 128-bit trace id, a 64-bit span id); a `std.log` backend;
-sinks for text (logfmt's shape), JSON Lines and a chronicle journal; delivery at the call or queued.
+scope, and run-time levels by scope and by sink; typed fields from an anonymous struct (integers, floats,
+booleans, enums, errors, strings, optionals, aegis scalars, almanac's values, any type with `format`, and
+structs, tagged unions, lists and stack traces of those); fields bound to a logger; spans that join a trace
+over W3C Trace Context; a `std.log` backend; sinks for text (logfmt's shape), JSON Lines, OTLP and a
+chronicle journal, text and JSON Lines to files that rotate; delivery at the call or queued; a limit on
+what one callsite writes, and the last low-level records kept for an error.
 
 Out, by decision:
 
 - Metrics: counters and histograms are an aggregation engine, not records.
-- Sampling and rate limiting: levels and scopes filter.
-- Rotation by size or time: chronicle is the family's rotated log; a JSON Lines file sink reopens its
-  path after an external rotation.
 - Querying logs: chronicle's indexes and probe.
-
-Not there yet: trace context propagation (`traceparent`) and OTLP export. The ids already have their
-shapes, so each adds as a header or a sink without reshaping.
+- A level above `err`: a log call never ends the program, so `fatal` and `panic` would name what the caller
+  does next.
+- A pattern language for a line's layout: the text sink takes the columns it writes, in order, and any other
+  shape is a sink, forty lines of code.
+- Tail sampling, a trace kept for how it ended: that is a collector's, which sees the whole trace.
+- journald's socket, macOS's unified log and the Windows event log. journald takes datagrams on a Unix
+  socket, which `std.Io` has not; the other two are system calls outside `std.Io`, the first with a format
+  its compiler makes and the second with a message file installed beside the program. A service under systemd
+  has its levels all the same: the text sink's `priority` column writes the `<6>` journald reads off stdout.
 
 ## Records
 
@@ -50,6 +55,52 @@ monotonic clock, so a wall-clock step never makes it wrong or negative.
 
 **No thread-local context.** A span or a producer is a value passed where it is used. Under an evented
 `Io` a task resumes on any thread, so a thread-local current span would be wrong there.
+
+**What a call borrows.** Everything a call is given may go when it returns. `log.with(fields)` makes a logger
+whose every record has those fields first; it is a value holding them as they were given, so a text or a
+pointer among them is borrowed until the last use of that logger, and read at each record. Nothing of them
+is encoded until a call passes its level, and a call that has none takes the same path as before: the bound
+fields and the call's are two parts of one encoding, joined at compile time. A span begun from such a logger
+encodes them once into its own buffer, borrows nothing after that, and gives them to its records and its
+children.
+
+**A nested value is a field like any other.** A struct or a tagged union without `format` is an object, a
+tuple, an array or a slice a list. One is encoded as a text is, a length and a cut mark before its bytes, so
+the measuring, the cutting and the limit are the ones texts had; a member that does not fit is left out with
+those after it, never cut in half. Depth is held to 16, which a type that points at itself could otherwise
+pass without end. The text sink writes an object flat, `request.method=GET`.
+
+**The callsite's place is asked for**, `log.at(@src())`: Zig gives a function no caller's location, and one
+more argument to every call would be paid by those who do not want it. The place is part of the static `Site`,
+so a record carries nothing for it.
+
+**A stack trace is a field**, `blackbox.errorTrace(@errorReturnTrace())`: the return addresses, copied at the
+call as numbers. Finding their names opens the program's debug information, far too slow for a call, so a
+sink does it, where its options ask.
+
+## Levels
+
+A record is written where three levels let it: its scope's compile-time floor, the logger's level for its
+scope, and a sink's. Run-time levels are one value, `Levels`: a level for every scope and other levels for
+some, `off` among them. The logger has one and each sink has one, all changed by the same call while the
+program logs, and the text `info,http=debug,db=off` reads into it. "Is it on" (`log.enabled(.debug)`) is the
+question the call itself asks, and is answered by the same function.
+
+What a call reads is one byte, the gate: the lowest level any scope and any sink lets through, doubled, with
+its low bit set where the answer depends on more than the level. A call that is off is a load, a compare and
+a branch, as it was with one level; a call that is on tests the low bit of the byte it has. Only where that
+is set is the scope looked up: in a table of 64-bit cells, each a hash of a scope's name and its level, read
+with plain loads. A change writes cells and then the gate under a lock that only changes take, so each scope
+is at its old level or its new one and no call waits. A sink's levels are looked at as the record is rendered,
+a byte beside the lock taken for that sink; the gate already leaves out what no sink takes. A scope is told by
+56 bits of a hash, so a program with two scopes that share them, one chance in 10^16, gives them one level.
+
+**A limit on a callsite** (`Options.limit`) and **records kept for an error** (`Options.keep`) are answers to
+the same question, behind the same bit. The limit writes a callsite's first few records in a period, then one
+in so many or none, and the next period's first record says how many were left out; repeats are records of one
+callsite, whatever their values, since comparing values would cost more than writing them. Levels above the
+limit's are never held back, nor is a span. The kept records are those below their level: encoded into a ring
+that overwrites its oldest, and written before the first record at `err` rendered after them, or when asked.
 
 ## Delivery
 
@@ -104,12 +155,51 @@ through a write costs its own record, never the next one's. Such a file is opene
 that may only be written gets the line break whatever its last line, which can leave an empty line and
 never joins two.
 
+**A file that rotates** (`LogFile.Rotation`) belongs to the sink, since only the sink knows where a line ends.
+The file at the path is always the one written; at the size or the period the caller gave it is renamed to its
+name and a number of ten digits, one more than the highest there, and a new one made. The numbers sort as the
+files were written, whatever the clock did. All of it happens at a hand-off, under the file's lock and before
+the hand-off is written, and only where the last one ended a line, so a line is in one file whole. The steps
+are ordered so that dying between any two loses nothing: after the rename the records are in the numbered
+file and the next open makes the new one. A rename never replaces. Where the rename or the new file fails, the
+sink goes on in the file it has and tries again later. Several programs may share the path: each hand-off sees
+whether the path still names its file, and follows. A file is deleted only when its name is the path's and ten
+digits, its number is `keep` or more below the newest, and it is a regular file. blackbox does this on
+`std.Io` alone: what it needs is a rename that refuses to replace, which std has, and a log synced to disk at
+every record is chronicle's, so a package for durable files would add a dependency and no guarantee.
+
+**Text a stranger wrote** reaches a line only escaped. In the text sink that is every control character of
+ASCII and Latin-1 (a terminal takes U+009B as `ESC [`), the line and paragraph separators, the marks that
+reorder a line for its reader, and every byte that is not UTF-8. JSON strings are escaped as JSON says, and
+carry DEL and the Latin-1 controls as `\u00..` as well, since a JSON log is read in a terminal too.
+
+## Traces between services
+
+`TraceContext.parse` reads `traceparent` and `tracestate` as W3C Trace Context says and gives null for a
+header that breaks it, so `log.spanUnder(io, .info, "request", context, fields)` joins the caller's trace or
+starts a new one with no branch in the program. A later version is read by the parts version 00 has; a bad
+`tracestate` is dropped and the trace kept. `span.context()` is what to send on. A trace its caller did not
+sample is logged like any other and its spans are not exported, unless the exporter is told to.
+
+A span's record ends with its duration, parent, kind and status as numbers, beside the `duration` and `parent`
+fields a line shows. The text and JSON Lines sinks do not write kind and status: an error is the field `fail`
+adds.
+
+**OTLP** (`blackbox_otlp`) writes OTLP's JSON form, which every OTLP/HTTP receiver takes, so no Protobuf, and
+gives each body to a function of the program's, which has the HTTP client, the address and the credentials.
+Logs and spans go in batches of their own. Memory is three buffers of the caller's size, taken at `init`: one
+filling for each signal and one being sent. Writing a record only fills a buffer, so a slow receiver holds up
+no call. A batch the receiver could not take (429, 502, 503, 504, or no answer) is sent again, later each time,
+until `give_up`; meanwhile the buffers fill, and once one is full the newest records are dropped, each counted
+as the sink's failure. A batch refused for any other reason is dropped at once and counted, since it would be
+refused again. `stop` sends what is left once, within the time it is given, and drops the rest counted.
+
 ## Modules
 
 `blackbox` depends on aegis and almanac alone, so the toolchain may log through it. `blackbox_jsonl`
-(the JSON Lines sink, over strand) and `blackbox_chronicle` (the chronicle sink, over chronicle and
-`blackbox_jsonl`) are each made by a function of blackbox's `build.zig` (`jsonl`, `chronicle`), on the
-first ask and kept with the instance. strand and chronicle are lazy dependencies those functions alone
+(the JSON Lines sink, over strand), `blackbox_otlp` (the OTLP sink, over `blackbox_jsonl` and strand) and
+`blackbox_chronicle` (the chronicle sink, over chronicle and `blackbox_jsonl`) are each made by a function of
+blackbox's `build.zig` (`jsonl`, `otlp`, `chronicle`), on the first ask and kept with the instance. strand and chronicle are lazy dependencies those functions alone
 ask for, so a program on `blackbox` alone fetches neither. The build takes no options: every project
 reaching blackbox builds the same one. The `std.log` backend is reached through one atomic
 pointer the program sets with `install`; before it, a record goes to std's default log and is counted.
