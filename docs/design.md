@@ -90,8 +90,9 @@ What a call reads is one byte, the gate: the lowest level any scope and any sink
 its low bit set where the answer depends on more than the level. A call that is off is a load, a compare and
 a branch, as it was with one level; a call that is on tests the low bit of the byte it has. Only where that
 is set is the scope looked up: in a table of 64-bit cells, each a hash of a scope's name and its level, read
-with plain loads. A change writes cells and then the gate under a lock that only changes take, so each scope
-is at its old level or its new one and no call waits. A sink's levels are looked at as the record is rendered,
+with plain loads. A change writes cells, then the level for every other scope, then the gate, under a lock that
+only changes take, so each scope is at its old level or its new one and no call waits; a scope that has no level
+of its own any more keeps its cell until the next change, at the new level for every scope. A sink's levels are looked at as the record is rendered,
 a byte beside the lock taken for that sink; the gate already leaves out what no sink takes. A scope is told by
 56 bits of a hash, so two scopes that share all of them, a chance of one in 2^56, would have one level.
 

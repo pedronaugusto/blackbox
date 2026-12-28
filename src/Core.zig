@@ -40,7 +40,7 @@ pub const Options = struct {
     /// of its own, and `Logger.setSinkLevels` a sink.
     level: Level = .info,
     delivery: Delivery = .sync,
-    /// The most scopes with a level of their own at once, for the logger and for each sink: eight bytes
+    /// The most scopes with a level of their own at once, for the logger and for each sink: sixteen bytes
     /// apiece, taken at `init`.
     max_scope_levels: u16 = 32,
     /// A record's most bytes: longer texts are cut, and fields that do not fit even so left out, the
@@ -206,7 +206,7 @@ pub fn init(gpa: Allocator, sinks: []const *Sink, options: Options) error{OutOfM
     aegis.assert.invariant(options.max_record.compare(.literal("1KiB")) != .lt, "blackbox: max_record is at least 1 KiB");
     const slots = try gpa.alloc(Slot, sinks.len);
     errdefer gpa.free(slots);
-    const each: usize = options.max_scope_levels;
+    const each = Filter.cellsFor(options.max_scope_levels);
     const cells = try gpa.alloc(Filter.Storage, each * (sinks.len + 1));
     errdefer gpa.free(cells);
     for (slots, sinks, 1..) |*slot, sink, i| slot.* = .{
