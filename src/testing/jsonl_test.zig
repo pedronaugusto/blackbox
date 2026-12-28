@@ -142,6 +142,31 @@ test "jsonl: bound fields past a span's buffer are cut in its records, which cou
     try expect.equal(@as(u64, 2), logger.status().cut.raw());
 }
 
+test "jsonl: objects and lists as JSON's, and what the limit left out marked" {
+    const io = testing.io;
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    var sink: JsonlSink = .init(&out.writer, .{});
+    var logger: blackbox.Logger = try .init(testing.allocator, &.{&sink.sink}, .{ .max_record = .literal("1KiB") });
+    defer logger.deinit(io);
+    const log = logger.scoped(.http);
+    log.info(io, "in", .{ .request = .{ .method = "GET", .tags = .{ "a", 1, .{ .k = null } } }, .none = struct {}{} });
+    try testing.expect(std.mem.endsWith(u8, out.written(), "\"msg\":\"in\",\"request\":{\"method\":\"GET\",\"tags\":[\"a\",1,{\"k\":null}]},\"none\":{}}\n"));
+    out.clearRetainingCapacity();
+    const long: [200]u64 = @splat(7);
+    log.info(io, "long", .{ .o = .{ .items = long, .gone = 1 }, .after = true });
+    const parsed = try strand.json.parseStdValue(testing.allocator, std.mem.sliceTo(out.written(), '\n'), .{});
+    defer parsed.deinit();
+    const o = parsed.value.object.get("o").?.object;
+    try testing.expect(o.contains("…") and !o.contains("gone"));
+    const items = o.get("items").?.array.items;
+    try testing.expect(items.len > 50 and items.len < 201);
+    try testing.expectEqualStrings("…", items[items.len - 1].string);
+    // The room for a later field is kept.
+    try expect.equal(true, parsed.value.object.get("after").?.bool);
+    try expect.equal(@as(u64, 1), logger.status().cut.raw());
+}
+
 test "jsonl: every level by slog's name, TRACE below them, whatever the build's floor" {
     inline for (.{
         .{ blackbox.Level.trace, "TRACE" }, .{ blackbox.Level.debug, "DEBUG" }, .{ blackbox.Level.info, "INFO" },

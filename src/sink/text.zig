@@ -4,6 +4,9 @@
 //!
 //! and, for a call that gave its place (`log.at(@src())`), ` source=src/main.zig:42` before the ids.
 //!
+//! An object is written flat, a field for each of its members, `request.method=GET`, and a list as
+//! `[1,2,"a b"]`, an object in it as `{k=1,v="x"}`. Where the record's limit left out members, `…` stands for them.
+//!
 //! A value is written bare where it can be read back bare, else quoted with `\"`, `\\` and control
 //! bytes as `\x..`; a message's control bytes are escaped the same way, so a field cannot forge a
 //! line. A text the record's limit cut is followed by `…`, a value's after its quotes. Colour is the
@@ -96,14 +99,7 @@ pub fn render(w: *std.Io.Writer, record: *const Record, options: TextSink.Option
     try escaped(w, message.bytes);
     if (message.cut) try w.writeAll("…");
     var it = record.fields();
-    while (it.next()) |field| {
-        try w.writeByte(' ');
-        try color(t, .dim);
-        try key(w, field.name);
-        try w.writeByte('=');
-        try color(t, .reset);
-        try value(w, field.value);
-    }
+    while (it.next()) |field| try pair(t, .{ .name = field.name }, field.value);
     if (record.site.source) |source| {
         try w.writeAll(" source=");
         try value(w, .{ .text = .{ .bytes = source.file, .cut = false } });
@@ -127,13 +123,73 @@ fn color(t: Terminal, c: Terminal.Color) std.Io.Writer.Error!void {
     };
 }
 
+/// A field's name behind those of the objects that hold it.
+const Path = struct {
+    within: ?*const Path = null,
+    name: []const u8,
+
+    fn write(path: Path, w: *std.Io.Writer) std.Io.Writer.Error!void {
+        if (path.within) |outer| {
+            try outer.write(w);
+            try w.writeByte('.');
+        }
+        try key(w, path.name);
+    }
+};
+
+/// A field, after a space; an object as its members' fields.
+fn pair(t: Terminal, path: Path, v: encode.Value) std.Io.Writer.Error!void {
+    if (v == .object and v.object.bytes.len > 0) {
+        var it = v.object.fields();
+        while (it.next()) |member| try pair(t, .{ .within = &path, .name = member.name }, member.value);
+        if (!v.object.cut) return;
+        try pairName(t, path);
+        return t.writer.writeAll("…");
+    }
+    try pairName(t, path);
+    try value(t.writer, v);
+}
+
+fn pairName(t: Terminal, path: Path) std.Io.Writer.Error!void {
+    try t.writer.writeByte(' ');
+    try color(t, .dim);
+    try path.write(t.writer);
+    try t.writer.writeByte('=');
+    try color(t, .reset);
+}
+
 fn key(w: *std.Io.Writer, name: []const u8) std.Io.Writer.Error!void {
     for (name) |b| try w.writeByte(if (bare(b)) b else '_');
 }
 
-/// A value: numbers and booleans as they are, `null`, a text bare where it can be.
+/// A value: numbers and booleans as they are, `null`, a text bare where it can be, a list in brackets and an
+/// object in braces.
 pub fn value(w: *std.Io.Writer, v: encode.Value) std.Io.Writer.Error!void {
     switch (v) {
+        .object => |object| {
+            try w.writeByte('{');
+            var it = object.fields();
+            var first = true;
+            while (it.next()) |member| : (first = false) {
+                if (!first) try w.writeByte(',');
+                try key(w, member.name);
+                try w.writeByte('=');
+                try item(w, member.value);
+            }
+            if (object.cut) try w.writeAll(if (first) "…" else ",…");
+            try w.writeByte('}');
+        },
+        .list => |list| {
+            try w.writeByte('[');
+            var it = list.items();
+            var first = true;
+            while (it.next()) |one| : (first = false) {
+                if (!first) try w.writeByte(',');
+                try item(w, one);
+            }
+            if (list.cut) try w.writeAll(if (first) "…" else ",…");
+            try w.writeByte(']');
+        },
         .int => |n| try w.print("{d}", .{n}),
         .uint => |n| try w.print("{d}", .{n}),
         .float => |f| try w.print("{d}", .{f}),
@@ -143,16 +199,25 @@ pub fn value(w: *std.Io.Writer, v: encode.Value) std.Io.Writer.Error!void {
             if (!text.cut and text.bytes.len > 0 and for (text.bytes) |b| {
                 if (!bare(b)) break false;
             } else true) return w.writeAll(text.bytes);
-            try w.writeByte('"');
-            for (text.bytes) |b| switch (b) {
-                '"' => try w.writeAll("\\\""),
-                '\\' => try w.writeAll("\\\\"),
-                else => if (b < 0x20 or b == 0x7f) try w.print("\\x{x:0>2}", .{b}) else try w.writeByte(b),
-            };
-            try w.writeByte('"');
-            if (text.cut) try w.writeAll("…");
+            try quoted(w, text);
         },
     }
+}
+
+/// A value in a list or in braces: a text always in quotes, since a comma or a bracket in it would end it.
+fn item(w: *std.Io.Writer, v: encode.Value) std.Io.Writer.Error!void {
+    return if (v == .text) quoted(w, v.text) else value(w, v);
+}
+
+fn quoted(w: *std.Io.Writer, text: encode.Text) std.Io.Writer.Error!void {
+    try w.writeByte('"');
+    for (text.bytes) |b| switch (b) {
+        '"' => try w.writeAll("\\\""),
+        '\\' => try w.writeAll("\\\\"),
+        else => if (b < 0x20 or b == 0x7f) try w.print("\\x{x:0>2}", .{b}) else try w.writeByte(b),
+    };
+    try w.writeByte('"');
+    if (text.cut) try w.writeAll("…");
 }
 
 /// Whether a byte may stand in a bare value: printable, and not a space, `=` or `"`.
@@ -173,7 +238,7 @@ const Site = @import("../Site.zig");
 
 fn line(fields: anytype, head: Record.Head, options: TextSink.Options) ![]u8 {
     var bytes: [Record.header_bytes + 512]u8 = undefined;
-    const m = encode.measure(fields);
+    const m = encode.measure(fields, 512);
     const p = encode.put(bytes[Record.header_bytes..], fields, &m, 512);
     Record.writeHeader(bytes[0..Record.header_bytes], head, Record.header_bytes + p.used, p.count);
     const r = Record.read(&bytes);
@@ -195,6 +260,22 @@ test "a site's place is written after its fields" {
     const text = try line(.{ .status = 200 }, .{ .site = site, .at = .fromRaw(0) }, .{});
     defer testing.allocator.free(text);
     try testing.expectEqualStrings("1970-01-01T00:00:00Z INFO  http: answered status=200 source=\"src/my main.zig\":42\n", text);
+}
+
+test "an object is written flat, and a list in brackets" {
+    const site = Site.of(.info, .http, "answered");
+    const text = try line(.{
+        .request = .{ .method = "GET", .peer = .{ .port = 443 }, .headers = struct {}{} },
+        .tags = .{ "a,b", 2, null, .{}, .{ .k = "v w", .n = 1 } },
+        .after = true,
+    }, .{ .site = site, .at = .fromRaw(0) }, .{});
+    defer testing.allocator.free(text);
+    try testing.expectEqualStrings("1970-01-01T00:00:00Z INFO  http: answered request.method=GET request.peer.port=443 request.headers={} tags=[\"a,b\",2,null,[],{k=\"v w\",n=1}] after=true\n", text);
+    // Items past the limit of 512 bytes that `line` sets.
+    const long: [80]u64 = @splat(7);
+    const cut = try line(.{ .o = .{ .items = long, .gone = 1 } }, .{ .site = site, .at = .fromRaw(0) }, .{});
+    defer testing.allocator.free(cut);
+    try testing.expect(std.mem.endsWith(u8, cut, ",7,7,…] o=…\n"));
 }
 
 test "a field cannot forge a line" {

@@ -103,7 +103,7 @@ test "a header round trips" {
     const site = Site.of(.warn, .db, "slow");
     var bytes: [header_bytes + 32]u8 = undefined;
     const fields_ = .{ .rows = 12 };
-    const m = encode.measure(fields_);
+    const m = encode.measure(fields_, 64);
     const put = encode.put(bytes[header_bytes..], fields_, &m, 64);
     writeHeader(bytes[0..header_bytes], .{ .site = site, .at = .fromRaw(5), .span = try ids.SpanId.fromRaw(7) }, header_bytes + put.used, put.count);
     const r = read(&bytes);

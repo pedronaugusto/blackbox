@@ -30,7 +30,7 @@ fn roundTrip(_: void, case: *shakedown.Case) !void {
         .h = gen.int(s, u128),
         .i = @as([]const u8, words),
     };
-    const m = encode.measure(fields);
+    const m = encode.measure(fields, 4096);
     const whole = m.size(std.math.maxInt(usize));
     const limit = gen.intRange(s, usize, m.fixed, whole + 8);
     const size = m.size(limit);
@@ -75,7 +75,7 @@ fn oneLine(_: void, case: *shakedown.Case) !void {
     _ = gen.bytesInto(s, value);
     const fields = .{ .value = @as([]const u8, value), .n = gen.int(s, i32) };
     var bytes: [Record.header_bytes + 512]u8 = undefined;
-    const m = encode.measure(fields);
+    const m = encode.measure(fields, 4096);
     const limit = gen.intRange(s, usize, m.fixed, 512);
     const p = encode.put(bytes[Record.header_bytes..], fields, &m, limit);
     const site = Site.of(.info, .fuzz, "value");

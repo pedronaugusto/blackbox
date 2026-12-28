@@ -7,7 +7,8 @@
 //! where the call gave its place (`log.at(@src())`), and `trace` and `span` as hex when it has them. Names
 //! and texts are JSON strings as strand writes them (`strand.json.writeString`), bytes that are not
 //! UTF-8 each written as U+FFFD, so whatever a field holds, the line is JSON and one line. A text the
-//! record's limit cut ends in `…` inside its string. A float that is not finite is the string `NaN`,
+//! record's limit cut ends in `…` inside its string, a list it cut in an item `"…"`, and an object in a member
+//! `"…":null`. A float that is not finite is the string `NaN`,
 //! `Infinity` or `-Infinity`, which JSON has no number for. Each member's name is given once, since a
 //! reader keeps one of two alike or refuses the line: a field named as one of the record's own members,
 //! or as a field before it (a span given `status` twice), is written with a number after its name,
@@ -409,6 +410,31 @@ fn value(w: *Io.Writer, v: blackbox.Value) Io.Writer.Error!void {
         .bool => |b| try w.writeAll(if (b) "true" else "false"),
         .null => try w.writeAll("null"),
         .text => |t| try text(w, t),
+        // A struct's names differ from each other already.
+        .object => |object| {
+            try w.writeByte('{');
+            var it = object.fields();
+            var first = true;
+            while (it.next()) |member| : (first = false) {
+                if (!first) try w.writeByte(',');
+                try string(w, member.name);
+                try w.writeByte(':');
+                try value(w, member.value);
+            }
+            if (object.cut) try w.writeAll(if (first) "\"…\":null" else ",\"…\":null");
+            try w.writeByte('}');
+        },
+        .list => |list| {
+            try w.writeByte('[');
+            var it = list.items();
+            var first = true;
+            while (it.next()) |item| : (first = false) {
+                if (!first) try w.writeByte(',');
+                try value(w, item);
+            }
+            if (list.cut) try w.writeAll(if (first) "\"…\"" else ",\"…\"");
+            try w.writeByte(']');
+        },
     }
 }
 

@@ -105,7 +105,7 @@ pub fn record(span: *Span, fields: anytype) void {
 }
 
 fn add(span: *Span, fields: anytype, limit: usize) void {
-    const m = encode.measure(fields);
+    const m = encode.measure(fields, limit -| span.used);
     const p = encode.put(span.fields[span.used..], fields, &m, limit -| span.used);
     span.used += p.used;
     span.count += p.count;

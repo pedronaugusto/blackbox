@@ -77,6 +77,14 @@ const log = logger.scoped(.http);
 if (log.enabled(.debug)) log.debug(io, "headers", .{ .bytes = 512 });
 ```
 
+A field may be a struct, a tagged union or a list, of anything a field may be, however deep to 16. JSON Lines
+has them as objects and arrays, and the text sink writes an object flat:
+
+```zig
+// … INFO  http: read request.method=GET request.port=443 tags=["a","b"]
+log.info(io, "read", .{ .request = .{ .method = "GET", .port = 443 }, .tags = .{ "a", "b" } });
+```
+
 Fields bound to a logger come first in every record made through it, and in the spans begun from it. It is a
 value that holds them as they were given: a text among them is borrowed until its last use, and nothing is
 encoded for a call whose level is off:

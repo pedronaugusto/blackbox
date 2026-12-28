@@ -6,6 +6,11 @@
 //! out the fields that no longer fit even so, so a record's size is known before it is written into
 //! a queue and is never past the limit.
 //!
+//! A struct or a tagged union with no `format` is an object, whose members are fields as a call's are; a tuple,
+//! an array or a slice is a list. Either is written as a text is, its length and its cut mark before its bytes,
+//! so what holds for a text's length holds for its. What does not fit is left out from the first member that
+//! does not.
+//!
 //! A call's fields may come in parts: those bound to its logger, or a span's, encoded already, then its own.
 //! They are one encoding, measured and cut together.
 //!
@@ -16,15 +21,18 @@ const aegis = @import("aegis");
 const almanac = @import("almanac");
 
 /// A value's kind in the encoded form.
-pub const Kind = enum(u8) { int, uint, float, bool, text, null };
+pub const Kind = enum(u8) { int, uint, float, bool, text, null, object, list };
 
 /// Name address, name length, kind.
 pub const name_bytes = 8 + 2 + 1;
-/// A text's length and its cut mark, before its bytes.
+/// A text's length and its cut mark, before its bytes; an object's and a list's too.
 pub const text_header = 4 + 1;
+/// How deep objects and lists go: one inside this many others is written empty, marked cut. A type that points
+/// at itself has no depth of its own.
+pub const max_depth = 16;
 
 /// What a value is written as.
-const Form = enum { int, uint, float, bool, string, formatted, tag, error_name, instant, wide, null, optional };
+const Form = enum { int, uint, float, bool, string, formatted, tag, error_name, instant, wide, null, optional, object, list };
 
 fn formOf(comptime T: type) Form {
     return switch (@typeInfo(T)) {
@@ -36,22 +44,24 @@ fn formOf(comptime T: type) Form {
         .optional => .optional,
         .error_set => .error_name,
         .@"enum" => if (@hasDecl(T, "aegis_scalar")) aegisForm(T) else if (@hasDecl(T, "format")) .formatted else .tag,
-        .@"struct", .@"union", .@"opaque" => if (@hasDecl(T, "format")) .formatted else @compileError(unsupported(T)),
+        .@"struct" => |info| if (@hasDecl(T, "format")) .formatted else if (info.is_tuple) .list else .object,
+        .@"union" => |info| if (@hasDecl(T, "format")) .formatted else if (info.tag_type != null) .object else @compileError(unsupported(T)),
+        .@"opaque" => if (@hasDecl(T, "format")) .formatted else @compileError(unsupported(T)),
         .pointer => |info| switch (info.size) {
-            .slice => if (info.child == u8) .string else @compileError(unsupported(T)),
+            .slice => if (info.child == u8) .string else .list,
             .one => switch (@typeInfo(info.child)) {
-                .array => |array| if (array.child == u8) .string else @compileError(unsupported(T)),
+                .array => |array| if (array.child == u8) .string else .list,
                 else => formOf(info.child),
             },
             else => @compileError(unsupported(T)),
         },
-        .array => |info| if (info.child == u8) .string else @compileError(unsupported(T)),
+        .array => |info| if (info.child == u8) .string else .list,
         else => @compileError(unsupported(T)),
     };
 }
 
 fn unsupported(comptime T: type) []const u8 {
-    return "blackbox: a field of type " ++ @typeName(T) ++ " is not a scalar, a string, an enum, an error, an optional of one, or a type with format";
+    return "blackbox: a field of type " ++ @typeName(T) ++ " is not a scalar, a string, an enum, an error, a type with format, or a struct, a tagged union, a list or an optional of those";
 }
 
 fn aegisForm(comptime T: type) Form {
@@ -209,27 +219,28 @@ pub fn Measure(comptime Fields: type) type {
     };
 }
 
-/// The bytes each field of `fields` takes, its texts in full.
-pub fn measure(fields: anytype) Measure(@TypeOf(fields)) {
+/// The bytes each field of `fields` takes, its texts in full. An object or a list longer than `limit`, the
+/// most the record may take, is measured only until it is past it.
+pub fn measure(fields: anytype, limit: usize) Measure(@TypeOf(fields)) {
     var m: Measure(@TypeOf(fields)) = .{};
-    measurePart(&m, 0, fields);
+    measurePart(&m, 0, fields, limit);
     return m;
 }
 
 /// Measures one part, whose places in `m` start at `start`.
-fn measurePart(m: anytype, comptime start: usize, part: anytype) void {
+fn measurePart(m: anytype, comptime start: usize, part: anytype, limit: usize) void {
     const Part = @TypeOf(part);
     if (comptime Part == Prefix) {
         m.shares[start] = part.bytes.len;
         m.fixed += part.bytes.len;
     } else if (comptime isJoined(Part)) {
-        measurePart(m, start, part.first);
-        measurePart(m, comptime start + places(@FieldType(Part, "first")), part.second);
+        measurePart(m, start, part.first, limit);
+        measurePart(m, comptime start + places(@FieldType(Part, "first")), part.second, limit);
     } else {
         comptime refuseSecrets(Part, "fields");
         inline for (@typeInfo(Part).@"struct".field_names, start..) |name, i| {
             const v = normal(@field(part, name));
-            m.shares[i] = name_bytes + switch (valueBytes(v)) {
+            m.shares[i] = name_bytes + switch (valueBytes(v, 0, limit)) {
                 .fixed => |n| n,
                 .text => |n| blk: {
                     m.texts[i] = n;
@@ -243,21 +254,58 @@ fn measurePart(m: anytype, comptime start: usize, part: anytype) void {
 
 const Bytes = union(enum) { fixed: usize, text: usize };
 
-fn valueBytes(v: anytype) Bytes {
+/// A value's bytes past its kind, `depth` objects and lists deep. One of those is measured until past `most`.
+fn valueBytes(v: anytype, depth: u8, most: usize) Bytes {
     const T = @TypeOf(v);
     return switch (comptime formOf(T)) {
         .int, .uint, .float => .{ .fixed = 8 },
         .bool => .{ .fixed = 1 },
         .null => .{ .fixed = 0 },
-        .optional => if (v) |inner| valueBytes(deref(inner)) else .{ .fixed = 0 },
+        .optional => if (v) |inner| valueBytes(deref(inner), depth, most) else .{ .fixed = 0 },
         .string => .{ .text = v.len },
         .tag => .{ .text = tagName(v).len },
         .error_name => .{ .text = @errorName(v).len },
         .wide => .{ .text = counted("{d}", wideValue(v)) },
         .formatted => .{ .text = counted("{f}", v) },
         .instant => .{ .text = counted("{f}", Rfc3339(T){ .at = v }) },
+        .object, .list => blk: {
+            var measuring: Measuring = .{ .depth = depth + 1, .most = most };
+            if (depth < max_depth) members(v, &measuring);
+            break :blk .{ .text = measuring.total };
+        },
     };
 }
+
+/// Gives each member of an object, with its name, or of a list, to `to.member`, until it returns false.
+fn members(v: anytype, to: anytype) void {
+    switch (@typeInfo(@TypeOf(v))) {
+        .@"struct" => |info| inline for (info.field_names) |name| {
+            if (!to.member(if (info.is_tuple) null else name, normal(@field(v, name)))) return;
+        },
+        .@"union" => switch (v) {
+            inline else => |payload, tag| _ = to.member(@tagName(tag), normal(payload)),
+        },
+        else => for (v) |item| {
+            if (!to.member(null, normal(item))) return;
+        },
+    }
+}
+
+/// Adds up the bytes of an object's or a list's members.
+const Measuring = struct {
+    total: usize = 0,
+    most: usize,
+    depth: u8,
+
+    fn member(m: *Measuring, comptime name: ?[]const u8, v: anytype) bool {
+        const head: usize = if (name != null) name_bytes else 1;
+        m.total +|= head + switch (valueBytes(v, m.depth, m.most - m.total)) {
+            .fixed => |n| n,
+            .text => |n| text_header +| n,
+        };
+        return m.total <= m.most;
+    }
+};
 
 fn wideValue(v: anytype) WideOf(@TypeOf(v)) {
     const T = @TypeOf(v);
@@ -352,13 +400,18 @@ const Written = struct { used: usize, cut: bool };
 
 /// One field: its name, then its value, a text in at most `allot` bytes.
 pub fn putField(dest: []u8, comptime name: []const u8, v: anytype, allot: usize) Written {
+    return putMember(dest, name, v, allot, 0);
+}
+
+/// A field, `depth` objects and lists deep.
+fn putMember(dest: []u8, comptime name: []const u8, v: anytype, allot: usize, depth: u8) Written {
     std.mem.writeInt(u64, dest[0..8], @intFromPtr(name.ptr), .little);
     std.mem.writeInt(u16, dest[8..10], @intCast(name.len), .little);
-    const r = putValue(dest[name_bytes - 1 ..], v, allot);
+    const r = putValue(dest[name_bytes - 1 ..], v, allot, depth);
     return .{ .used = name_bytes - 1 + r.used, .cut = r.cut };
 }
 
-fn putValue(dest: []u8, v: anytype, allot: usize) Written {
+fn putValue(dest: []u8, v: anytype, allot: usize, depth: u8) Written {
     const T = @TypeOf(v);
     switch (comptime formOf(T)) {
         .int => return number(dest, .int, @as(i64, if (@typeInfo(T) == .@"enum") v.raw() else v)),
@@ -378,7 +431,7 @@ fn putValue(dest: []u8, v: anytype, allot: usize) Written {
             return .{ .used = 1, .cut = false };
         },
         .optional => {
-            if (v) |inner| return putValue(dest, deref(inner), allot);
+            if (v) |inner| return putValue(dest, deref(inner), allot, depth);
             dest[0] = @backingInt(Kind.null);
             return .{ .used = 1, .cut = false };
         },
@@ -389,7 +442,54 @@ fn putValue(dest: []u8, v: anytype, allot: usize) Written {
         .wide => return printed(dest, "{d}", wideValue(v), allot),
         .formatted => return printed(dest, "{f}", v, allot),
         .instant => return printed(dest, "{f}", Rfc3339(T){ .at = v }, allot),
+        .object => return putNested(dest, .object, v, allot, depth),
+        .list => return putNested(dest, .list, v, allot, depth),
     }
+}
+
+/// An object or a list in at most `allot` bytes: its members up to the first that does not fit.
+fn putNested(dest: []u8, kind: Kind, v: anytype, allot: usize, depth: u8) Written {
+    var filling: Filling = .{ .dest = dest[1 + text_header ..][0..allot], .depth = depth + 1 };
+    if (depth < max_depth) members(v, &filling) else filling.short = true;
+    dest[0] = @backingInt(kind);
+    std.mem.writeInt(u32, dest[1..5], @intCast(filling.at), .little);
+    dest[5] = @intFromBool(filling.short);
+    return .{ .used = 1 + text_header + filling.at, .cut = filling.short or filling.cut };
+}
+
+/// Writes an object's or a list's members into its bytes.
+const Filling = struct {
+    dest: []u8,
+    at: usize = 0,
+    depth: u8,
+    /// Whether a member was left out.
+    short: bool = false,
+    /// Whether one written was cut.
+    cut: bool = false,
+
+    fn member(f: *Filling, comptime name: ?[]const u8, v: anytype) bool {
+        const share = (if (name != null) name_bytes else 1) + fixedBytes(v);
+        const dest = f.dest[f.at..];
+        if (share > dest.len) {
+            f.short = true;
+            return false;
+        }
+        const r = if (name) |n| putMember(dest, n, v, dest.len - share, f.depth) else putValue(dest, v, dest.len - share, f.depth);
+        f.at += r.used;
+        f.cut = f.cut or r.cut;
+        return true;
+    }
+};
+
+/// A value's bytes past its kind with its text cut to nothing.
+fn fixedBytes(v: anytype) usize {
+    return switch (comptime formOf(@TypeOf(v))) {
+        .int, .uint, .float => 8,
+        .bool => 1,
+        .null => 0,
+        .optional => if (v) |inner| fixedBytes(deref(inner)) else 0,
+        .string, .tag, .error_name, .wide, .formatted, .instant, .object, .list => text_header,
+    };
 }
 
 fn number(dest: []u8, kind: Kind, v: anytype) Written {
@@ -449,25 +549,79 @@ pub const Value = union(Kind) {
     bool: bool,
     text: Text,
     null,
+    object: Object,
+    list: List,
 };
 
 /// A text value; `cut` when the record's limit cut it, or its `format` failed before its end.
 pub const Text = struct { bytes: []const u8, cut: bool };
 
+/// An object: a struct's fields, or a tagged union's one. `cut` when the record's limit left out members at
+/// its end, or it was past `max_depth`.
+pub const Object = struct {
+    /// Private: the members' encoding.
+    bytes: []const u8,
+    cut: bool,
+
+    /// Its members in their order.
+    pub fn fields(object: Object) Iterator {
+        return .{ .bytes = object.bytes, .left = std.math.maxInt(usize) };
+    }
+};
+
+/// A list: a tuple's, an array's or a slice's items. `cut` as an object's.
+pub const List = struct {
+    /// Private: the items' encoding.
+    bytes: []const u8,
+    cut: bool,
+
+    /// Its items in their order.
+    pub fn items(list: List) Items {
+        return .{ .bytes = list.bytes };
+    }
+
+    /// The items not given yet.
+    pub const Items = struct {
+        /// Private: their encoding.
+        bytes: []const u8,
+
+        pub fn next(it: *Items) ?Value {
+            if (it.bytes.len == 0) return null;
+            const r = Read.of(it.bytes);
+            it.bytes = it.bytes[r.used..];
+            return r.value;
+        }
+    };
+};
+
 /// The fields of an encoded payload, in order.
 pub const Iterator = struct {
     bytes: []const u8,
-    left: u16,
+    /// How many at most; an object's end with its bytes.
+    left: usize,
 
     pub fn next(it: *Iterator) ?Field {
-        if (it.left == 0) return null;
+        if (it.left == 0 or it.bytes.len == 0) return null;
         it.left -= 1;
         const b = it.bytes;
         const address: usize = @intCast(std.mem.readInt(u64, b[0..8], .little));
         const len = std.mem.readInt(u16, b[8..10], .little);
         const name = @as([*]const u8, @ptrFromInt(address))[0..len];
-        const kind: Kind = @fromBackingInt(@intCast(b[10]));
-        const v = b[11..];
+        const r = Read.of(b[name_bytes - 1 ..]);
+        it.bytes = b[name_bytes - 1 + r.used ..];
+        return .{ .name = name, .value = r.value };
+    }
+};
+
+/// A value read from its encoding, and the bytes that took.
+const Read = struct {
+    value: Value,
+    used: usize,
+
+    /// The value at the start of `b`, its kind first.
+    fn of(b: []const u8) Read {
+        const kind: Kind = @fromBackingInt(@intCast(b[0]));
+        const v = b[1..];
         var used: usize = 8;
         const value: Value = switch (kind) {
             .int => .{ .int = std.mem.readInt(i64, v[0..8], .little) },
@@ -481,14 +635,20 @@ pub const Iterator = struct {
                 used = 0;
                 break :blk .null;
             },
-            .text => blk: {
+            .text, .object, .list => blk: {
                 const n = std.mem.readInt(u32, v[0..4], .little);
                 used = text_header + n;
-                break :blk .{ .text = .{ .bytes = v[text_header..][0..n], .cut = v[4] != 0 } };
+                const bytes = v[text_header..][0..n];
+                const cut = v[4] != 0;
+                break :blk switch (kind) {
+                    .text => .{ .text = .{ .bytes = bytes, .cut = cut } },
+                    .object => .{ .object = .{ .bytes = bytes, .cut = cut } },
+                    .list => .{ .list = .{ .bytes = bytes, .cut = cut } },
+                    else => aegis.assert.never("blackbox: the kinds are those above"),
+                };
             },
         };
-        it.bytes = b[name_bytes + used ..];
-        return .{ .name = name, .value = value };
+        return .{ .value = value, .used = 1 + used };
     }
 };
 
@@ -496,7 +656,7 @@ const testing = std.testing;
 const expect = @import("shakedown").expect;
 
 fn roundTrip(fields: anytype, limit: usize, buffer: []u8) Iterator {
-    const m = measure(fields);
+    const m = measure(fields, limit);
     const size = m.size(limit);
     const r = put(buffer[0..size], fields, &m, limit);
     aegis.assert.invariant(r.used <= size, "put writes no more than measure gave");
@@ -554,7 +714,7 @@ test "every kind round trips" {
 test "texts past the limit are cut in order, at a character's start, and marked" {
     var buffer: [256]u8 = undefined;
     const fields = .{ .a = "0123456789", .b = "caf\u{e9}s", .c = "zz" };
-    const m = measure(fields);
+    const m = measure(fields, 512);
     // Room for the fixed bytes and 13 text bytes: a whole, then b cut inside its é.
     var it = roundTrip(fields, m.fixed + 14, &buffer);
     const a = it.next().?.value.text;
@@ -572,7 +732,7 @@ test "a formatted value past the limit is cut and marked" {
     const Took = aegis.units.Duration(.nanosecond, i64);
     var buffer: [256]u8 = undefined;
     const fields = .{ .took = Took.fromRaw(1_200_000) };
-    const m = measure(fields);
+    const m = measure(fields, 512);
     var it = roundTrip(fields, m.fixed + 3, &buffer);
     const took = it.next().?.value.text;
     try testing.expectEqualStrings("1ms", took.bytes);
@@ -597,7 +757,7 @@ test "a format that fails leaves what it wrote, marked cut, and the fields after
 test "fields that do not fit the limit are left out, and the rest marked cut" {
     var buffer: [256]u8 = undefined;
     const fields = .{ .a = @as(u64, 1), .b = "bb", .c = @as(u64, 3), .d = true };
-    const m = measure(fields);
+    const m = measure(fields, 512);
     try expect.equal(m.fixed, m.shares[0] + m.shares[1] + m.shares[2] + m.shares[3]);
     for (0..m.fixed + 3) |limit| {
         const size = m.size(limit);
@@ -617,13 +777,13 @@ test "fields that do not fit the limit are left out, and the rest marked cut" {
 test "parts are one encoding, a prefix kept whole or left out" {
     var before: [64]u8 = undefined;
     const bound = .{ .request = @as(u64, 7), .tenant = "acme" };
-    const bm = measure(bound);
+    const bm = measure(bound, before.len);
     const bp = put(&before, bound, &bm, before.len);
     const prefix: Prefix = .{ .bytes = before[0..bp.used], .count = bp.count };
     const own = .{ .status = @as(u64, 200) };
     var buffer: [256]u8 = undefined;
     const whole_ = join(join(prefix, .{ .n = true }), own);
-    const m = measure(whole_);
+    const m = measure(whole_, 512);
     var it = roundTrip(whole_, 256, &buffer);
     for ([_][]const u8{ "request", "tenant", "n", "status" }) |name| try testing.expectEqualStrings(name, it.next().?.name);
     try expect.equal(@as(?Field, null), it.next());
@@ -632,6 +792,90 @@ test "parts are one encoding, a prefix kept whole or left out" {
     const none = put(&buffer, whole_, &m, prefix.bytes.len - 1);
     try expect.equal(@as(u16, 0), none.count);
     try testing.expect(none.cut);
+}
+
+test "structs, unions and lists are nested values" {
+    const Peer = union(enum) { local, remote: struct { host: []const u8, port: u16 } };
+    const At = struct { peer: Peer, tags: []const []const u8, maybe: ?*const [2]i8, pair: struct { bool, f32 } };
+    const at: At = .{
+        .peer = .{ .remote = .{ .host = "a.example", .port = 443 } },
+        .tags = &.{ "x", "" },
+        .maybe = &.{ -1, 2 },
+        .pair = .{ true, 0.5 },
+    };
+    var buffer: [512]u8 = undefined;
+    var it = roundTrip(.{ .at = at, .none = struct {}{}, .after = 1 }, 512, &buffer);
+    var members_ = it.next().?.value.object.fields();
+    const peer = members_.next().?;
+    try testing.expectEqualStrings("peer", peer.name);
+    var one = peer.value.object.fields();
+    const remote = one.next().?;
+    try testing.expectEqualStrings("remote", remote.name);
+    try expect.equal(@as(?Field, null), one.next());
+    var host = remote.value.object.fields();
+    try testing.expectEqualStrings("a.example", host.next().?.value.text.bytes);
+    try expect.equal(@as(u64, 443), host.next().?.value.uint);
+    var tags = members_.next().?.value.list.items();
+    try testing.expectEqualStrings("x", tags.next().?.text.bytes);
+    try testing.expectEqualStrings("", tags.next().?.text.bytes);
+    try expect.equal(@as(?Value, null), tags.next());
+    var maybe = members_.next().?.value.list.items();
+    try expect.equal(@as(i64, -1), maybe.next().?.int);
+    var pair = members_.next().?.value.list.items();
+    try expect.equal(true, pair.next().?.bool);
+    try expect.equal(@as(f64, 0.5), pair.next().?.float);
+    const none = it.next().?.value.object;
+    try testing.expect(!none.cut);
+    try expect.equal(@as(usize, 0), none.bytes.len);
+    try expect.equal(@as(u64, 1), it.next().?.value.uint);
+}
+
+test "a nested value past any limit keeps its first members whole, and is marked" {
+    var buffer: [512]u8 = undefined;
+    const items: [6]u64 = .{ 0, 1, 2, 3, 4, 5 };
+    const fields = .{ .o = .{ .name = "abcdef", .items = @as([]const u64, &items), .last = true } };
+    const full = measure(fields, 512);
+    try expect.equal(put(&buffer, fields, &full, 512).used, full.fixed + full.texts[0]);
+    for (0..full.fixed + full.texts[0] + 1) |limit| {
+        const m = measure(fields, limit);
+        const size = m.size(limit);
+        try testing.expect(size <= limit);
+        const r = put(buffer[0..size], fields, &m, limit);
+        try testing.expect(r.used <= size);
+        try expect.equal(limit < full.fixed + full.texts[0], r.cut);
+        var it: Iterator = .{ .bytes = buffer[0..r.used], .left = r.count };
+        const o = (it.next() orelse continue).value.object;
+        var inside = o.fields();
+        var seen: usize = 0;
+        while (inside.next()) |field| : (seen += 1) switch (field.value) {
+            .text => |t| try testing.expect(std.mem.startsWith(u8, "abcdef", t.bytes) and t.cut == (t.bytes.len < 6)),
+            .list => |l| {
+                var list = l.items();
+                var n: u64 = 0;
+                while (list.next()) |item| : (n += 1) try expect.equal(n, item.uint);
+                try expect.equal(n < 6, l.cut);
+            },
+            .bool => |b| try testing.expect(b),
+            else => return error.TestUnexpectedResult,
+        };
+        try expect.equal(seen < 3, o.cut);
+    }
+}
+
+test "a value that holds itself ends at the greatest depth" {
+    const Node = struct { up: ?*const @This(), n: u8 };
+    var node: Node = .{ .up = null, .n = 1 };
+    node.up = &node;
+    var buffer: [4096]u8 = undefined;
+    var it = roundTrip(.{ .node = &node }, buffer.len, &buffer);
+    var depth: usize = 0;
+    var at = it.next().?.value.object;
+    while (!at.cut) : (depth += 1) {
+        var inside = at.fields();
+        at = inside.next().?.value.object;
+    }
+    try expect.equal(@as(usize, max_depth), depth);
+    try expect.equal(@as(usize, 0), at.bytes.len);
 }
 
 test "an instant of the wall clock is written as RFC 3339" {

@@ -10,8 +10,11 @@ All notable changes to blackbox are documented here. The format follows
 - `blackbox.Logger.Options` has one more field with a default, `max_scope_levels`; `blackbox.Logger.core` holds a gate and filters in place of its `level`.
 - `blackbox.Span.begin` takes a `Span.Start`, then the bound fields and the span's own, in place of eight arguments; `blackbox.Scoped(scope)` and `blackbox.Span` have fields more. A program that opens its spans through a scope's `span` changes nothing.
 
+- `blackbox.Value` has two more members, `object` and `list`: a sink that switches over a field's value writes them too.
+
 ### Added
 
+- A field may be a struct, a tagged union, a tuple, an array or a slice of anything a field may be: an object or a list (`blackbox.Object`, `blackbox.List`), which the text sink writes as `request.method=GET` and `[1,2]`, and the JSON Lines sink as JSON's. What the record's limit leaves out of one is marked, as a cut text is, and one is held to 16 deep.
 - `Logger.setLevels` changes the levels written, by scope, while the program logs; `Logger.setSinkLevels` does so for one sink. No call takes a lock or writes an atomic for it, and one that is off costs what it did.
 - `blackbox.Levels`: a level for every scope and others for some, `off` among them. `Levels.parse` reads one from text, `info,http=debug,db=off`, and names the part it refuses; `{f}` writes it back.
 - `enabled` on a scope's calls and on a span: whether a record at a level would be written now.

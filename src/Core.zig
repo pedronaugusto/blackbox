@@ -359,7 +359,7 @@ pub fn emit(target: Target, io: Io, site: *const Site, context: Context, fields:
     const protection = io.swapCancelProtection(.blocked);
     defer _ = io.swapCancelProtection(protection);
     const head: Record.Head = .{ .site = site, .at = almanac.now(io), .trace = context.trace, .span = context.span, .scope = context.scope };
-    const m = encode.measure(fields);
+    const m = encode.measure(fields, core.payloadLimit());
     const encoded: Encoded(@TypeOf(fields)) = .{ .head = head, .fields = fields, .measure = &m, .limit = core.payloadLimit() };
     deliver(target, io, &encoded);
 }
@@ -747,7 +747,7 @@ fn reportDropped(core: *Core, io: Io) bool {
 /// A record of blackbox's own, rendered at once to every sink but `skip`; `flushSinks` hands it on.
 fn renderInternal(core: *Core, io: Io, site: *const Site, fields: anytype, skip: ?usize) void {
     var bytes: [Record.header_bytes + 256]u8 = undefined;
-    const m = encode.measure(fields);
+    const m = encode.measure(fields, 256);
     const p = encode.put(bytes[Record.header_bytes..], fields, &m, 256);
     Record.writeHeader(bytes[0..Record.header_bytes], .{ .site = site, .at = almanac.now(io) }, Record.header_bytes + p.used, p.count);
     const record = Record.read(&bytes);
