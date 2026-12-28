@@ -222,3 +222,22 @@ test "rotation: where the change is refused the sink goes on in the file it has"
     defer testing.allocator.free(after);
     try expectCounted(after, 5, 1);
 }
+
+test "rotation: the new file is no more open to others than the old one" {
+    if (!Io.File.Permissions.has_executable_bit) return error.SkipZigTest;
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    (try tmp.dir.createFile(io, path, .{ .permissions = .fromMode(0o600) })).close(io);
+    var buffer: [4096]u8 = undefined;
+    var sink: TextSink = try .open(io, tmp.dir, path, &buffer, .{ .rotation = .{ .size = .fromRaw(1), .keep = null } });
+    defer sink.deinit(io);
+    var logger: Logger = try .init(testing.allocator, &.{&sink.sink}, .{});
+    defer logger.deinit(io);
+    for (0..3) |n| logger.scoped(.app).info(io, "r", .{ .n = n });
+    const stat = try tmp.dir.statFile(io, path, .{});
+    try expect.equal(@as(u32, 0o600), stat.permissions.toMode() & 0o777);
+    const all = try everything(tmp.dir);
+    defer testing.allocator.free(all.text);
+    try expect.equal(@as(usize, 2), all.old);
+}

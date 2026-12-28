@@ -33,7 +33,8 @@ const Asked = enum(u8) { no, yes };
 ///
 /// The file is renamed to its path, a dot and a number of ten digits, one more than the highest there
 /// (`app.log.0000000042`), so the names sort as the files were written. The records are always written to the
-/// path itself. Every line is whole in one file. A program that ends at any moment, between the rename and the
+/// path itself, in a file with the permissions of the one before as far as the process's umask lets them through.
+/// Every line is whole in one file. A program that ends at any moment, between the rename and the
 /// new file too, loses nothing it had handed on. Sinks of several programs may rotate one path; they are given
 /// the same rotation.
 ///
@@ -195,13 +196,13 @@ const Found = struct {
     /// Whether it held something.
     joins: bool,
 
-    /// One that rotates is opened to be read as well, empty or not:
+    /// `permissions` are those of a file made here. One that rotates is opened to be read as well, empty or not:
     /// Windows says which file a handle has open only to one that may read its attributes.
-    fn at(io: Io, dir: Io.Dir, path: []const u8, rotates: bool) OpenError!Found {
-        const file = try dir.createFile(io, path, .{ .truncate = false });
+    fn at(io: Io, dir: Io.Dir, path: []const u8, permissions: Io.File.Permissions, rotates: bool) OpenError!Found {
+        const file = try dir.createFile(io, path, .{ .truncate = false, .permissions = permissions });
         errdefer file.close(io);
         const joins = try file.length(io) != 0;
-        if (joins or rotates) if (try openReadable(io, dir, path)) |readable| {
+        if (joins or rotates) if (try openReadable(io, dir, path, permissions)) |readable| {
             errdefer readable.close(io);
             const held = joins or try readable.length(io) != 0;
             file.close(io);
@@ -213,7 +214,7 @@ const Found = struct {
 
 /// The file at `path`, created if it is not there, owned, with a writer that appends to it.
 fn append(io: Io, dir: Io.Dir, path: []const u8, buffer: []u8, rotation: ?Rotation) OpenError!Opened {
-    const found = try Found.at(io, dir, path, rotation != null);
+    const found = try Found.at(io, dir, path, .default_file, rotation != null);
     errdefer found.file.close(io);
     var w = found.file.writer(io, buffer);
     try w.seekToUnbuffered(try found.file.length(io));
@@ -222,7 +223,7 @@ fn append(io: Io, dir: Io.Dir, path: []const u8, buffer: []u8, rotation: ?Rotati
     if (rotation) |r| {
         const stat = try found.file.stat(io);
         if (stat.kind == .file) {
-            turning = .{ .dir = .of(dir), .path = path, .rotation = r, .inode = stat.inode, .period = null };
+            turning = .{ .dir = .of(dir), .path = path, .rotation = r, .inode = stat.inode, .permissions = stat.permissions, .period = null };
             turning.?.wrote(stat);
         }
     }
@@ -231,8 +232,8 @@ fn append(io: Io, dir: Io.Dir, path: []const u8, buffer: []u8, rotation: ?Rotati
 
 /// The file at `path` open to be read as well as written, or null where it cannot be, or is no regular
 /// file: a pipe open both ways never tells its writer that the reader went.
-fn openReadable(io: Io, dir: Io.Dir, path: []const u8) Io.Cancelable!?Io.File {
-    const file = dir.createFile(io, path, .{ .read = true, .truncate = false }) catch |err| switch (err) {
+fn openReadable(io: Io, dir: Io.Dir, path: []const u8, permissions: Io.File.Permissions) Io.Cancelable!?Io.File {
+    const file = dir.createFile(io, path, .{ .read = true, .truncate = false, .permissions = permissions }) catch |err| switch (err) {
         error.Canceled => |e| return e,
         else => return null,
     };
@@ -336,6 +337,8 @@ const Turning = struct {
     rotation: Rotation,
     /// The open file's, compared with the path's to see whether another program renamed it.
     inode: Io.File.INode,
+    /// The open file's, which the next one is made with.
+    permissions: Io.File.Permissions,
     /// The period of the last record in the file; null for an empty file, or with no period.
     period: ?i96,
     /// The period of the records being written.
@@ -415,7 +418,7 @@ fn turn(o: *Opened, size: usize, locked: *bool) Io.Writer.Error!void {
                 t.failure = err;
             };
         }
-        const found = Found.at(io, t.dir.get(), t.path, true) catch |err| return t.failed(err);
+        const found = Found.at(io, t.dir.get(), t.path, t.permissions, true) catch |err| return t.failed(err);
         const stat = found.file.stat(io) catch |err| {
             found.file.close(io);
             return t.failed(err);
@@ -427,6 +430,7 @@ fn turn(o: *Opened, size: usize, locked: *bool) Io.Writer.Error!void {
         w.file = found.file;
         o.joins = found.joins;
         t.inode = stat.inode;
+        t.permissions = stat.permissions;
         // Where another program changed the file, or this one could not open the new one until now.
         if (!renamed) t.went();
         t.wrote(stat);
