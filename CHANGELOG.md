@@ -9,7 +9,7 @@ All notable changes to blackbox are documented here. The format follows
 
 - `blackbox.Logger.Options` has three more fields with defaults, `max_scope_levels`, `limit` and `keep`, and `blackbox.Logger.Status` one more, `limited`; `blackbox.Logger.core` holds a gate and filters in place of its `level`.
 - `blackbox.Span.begin` takes a `Span.Start`, then the bound fields and the span's own, in place of eight arguments; `blackbox.Scoped(scope)` and `blackbox.Span` have fields more. A program that opens its spans through a scope's `span` changes nothing.
-- `blackbox.Record` has two more fields, `sampled`, whether its trace is to be recorded, and `ended`, a span's end as numbers.
+- `blackbox.Record` has two more fields, `sampled`, whether its trace is to be recorded, and `ended`, a span's end as numbers; `blackbox.Record.Head` has two of the same names, and `blackbox.Site` has `source`, all with defaults.
 - `blackbox.TextSink` has `output`, a `blackbox.Output`, in place of `blackbox.TextSink.writer` and `blackbox.TextSink.lines`, and `blackbox_jsonl.JsonlSink` in place of its own union and `blackbox_jsonl.JsonlSink.lines` and `blackbox_jsonl.JsonlSink.asked`. `blackbox_jsonl.JsonlSink.Output`, `blackbox_jsonl.JsonlSink.Appended` and `blackbox_jsonl.JsonlSink.Opened` are gone: `blackbox.Output`, `blackbox.LogFile` and `blackbox.LogFile.Opened`.
 - `blackbox.Value` has three more members, `object`, `list` and `stack`: a sink that switches over a field's value writes them too.
 
@@ -21,12 +21,12 @@ All notable changes to blackbox are documented here. The format follows
 - `blackbox_jsonl.writeString`, `blackbox_jsonl.writeText`, `blackbox_jsonl.writeStringThen` and `blackbox_jsonl.writeFloat`: the JSON Lines sink's own strings and numbers, for a sink over it.
 - `limit` in the logger's options: each callsite's first few records in a period, then one in so many or none. The next period says how many were left out, and `Status.limited` counts them.
 - `keep` in the logger's options: the last records below the levels written, in a buffer of a set size, written before the next error or by `Logger.writeKept`.
-- `blackbox.Stack`: a stack trace as a field, an error's (`Stack.ofError(@errorReturnTrace())`) or one the program captured. A sink writes its addresses, or with `symbols` in its options the file, line and function at each.
+- `blackbox.Stack`: a stack trace as a field, an error's (`Stack.ofError(@errorReturnTrace())`) or one the program captured. A sink writes its addresses, or with `symbols` in its options the file, line and function at each; `blackbox.Frames` and `blackbox.symbols.text` are what a sink of a program's own reads them with.
 - `Span.kind` and `Span.status`, and `Span.fail`, which sets the status and records the error; `Record.ended` has them with the span's duration and parent as numbers, for a sink that writes spans in a form of their own, and `Record.given` the fields without those two.
-- `columns` in the text sink's options: what a line holds, in order, among them the time of day alone and journald's `<6>`.
-- `names` in the JSON Lines sink's options: the names of a record's own members, or none for one left out.
+- `columns` in the text sink's options (`blackbox.Column`): what a line holds, in order, among them the time of day alone and journald's `<6>`.
+- `names` in the JSON Lines sink's options (`blackbox_jsonl.Names`): the names of a record's own members, or none for one left out.
 - `Record.Repeat` numbers a name a record gives twice, for a format whose reader refuses it.
-- `rotation` in the options of `TextSink.open` and `JsonlSink.open`: the file is renamed to its name and a number at a size, each period or both, and the oldest past `keep` are deleted. No line is cut or lost at the change.
+- `rotation` in the options of `TextSink.open` and `JsonlSink.open`: the file is renamed to its name and a number at a size, each period or both, and the oldest past `keep` are deleted. No line is cut or lost at the change, the new file has the old one's permissions, and `rotationFailure` says why a change failed.
 - `TextSink.open` appends to a file, with `flush`, `deinit`, `reopen` and `openFailure` as `JsonlSink` has them.
 - `blackbox.Output` and `blackbox.LogFile`, where those sinks write, for a sink of a program's own.
 - `Logger.setLevels` changes the levels written, by scope, while the program logs; `Logger.setSinkLevels` does so for one sink. No call takes a lock or writes an atomic for it, and one that is off costs what it did.
@@ -34,7 +34,7 @@ All notable changes to blackbox are documented here. The format follows
 - `enabled` on a scope's calls and on a span: whether a record at a level would be written now.
 - `with(fields)` on a scope's calls: the same calls with those fields first in every record and in every span begun from them. `Scoped(.http).With(Fields)` names the type.
 - `at(@src())` on a scope's calls and on a span: the record carries the call's file, line and function (`Site.source`), written by the text sink as `source=src/main.zig:42` and by the JSON Lines sink as `slog` writes `source`.
-- `Level.parse` reads a level's name.
+- `Level.parse` reads a level's name, and `Level.name` gives it.
 
 ### Fixed
 

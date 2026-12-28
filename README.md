@@ -214,8 +214,8 @@ defer text.deinit(io);
 ```
 
 The records always go to `app.log`; an old file is `app.log.0000000042`, numbered in order. No line is cut or
-lost at the change, also when the program ends in the middle of it, and only a file with such a name is ever
-deleted. Where the change fails the sink writes on in the file it has (`rotationFailure`). `reopen` is for a
+lost at the change, also when the program ends in the middle of it, the new file has the old one's permissions,
+and only a file with such a name is ever deleted. Where the change fails the sink writes on in the file it has (`rotationFailure`). `reopen` is for a
 file another program renames, as logrotate does.
 
 ### JSON Lines
