@@ -194,7 +194,7 @@ const Object = struct {
     fn member(object: *Object, name: []const u8, ending: []const u8) Io.Writer.Error!void {
         try object.w.writeByte(if (object.first) '{' else ',');
         object.first = false;
-        try stringThen(object.w, name, ending);
+        try writeStringThen(object.w, name, ending);
         try object.w.writeByte(':');
     }
 };
@@ -280,13 +280,13 @@ pub fn writeFloat(w: *Io.Writer, f: f64) Io.Writer.Error!void {
 
 /// A text as one JSON string, one that was cut ending in `…`.
 pub fn writeText(w: *Io.Writer, t: blackbox.Text) Io.Writer.Error!void {
-    return if (t.cut) stringThen(w, t.bytes, "…") else writeString(w, t.bytes);
+    return if (t.cut) writeStringThen(w, t.bytes, "…") else writeString(w, t.bytes);
 }
 
 /// `bytes` and `ending`, which needs no escape, as one JSON string: the content as strand escapes it,
 /// without its quotes, then the ending inside them. DEL and the control characters of Latin-1, which JSON lets
 /// stand, are written `\u00..`: a terminal the line is read in would act on them.
-fn stringThen(w: *Io.Writer, bytes: []const u8, ending: []const u8) Io.Writer.Error!void {
+pub fn writeStringThen(w: *Io.Writer, bytes: []const u8, ending: []const u8) Io.Writer.Error!void {
     try w.writeByte('"');
     var rest = bytes;
     while (findControl(rest)) |found| {
@@ -301,7 +301,7 @@ fn stringThen(w: *Io.Writer, bytes: []const u8, ending: []const u8) Io.Writer.Er
 
 /// `bytes` as one JSON string, each byte that is not UTF-8 as U+FFFD.
 pub fn writeString(w: *Io.Writer, bytes: []const u8) Io.Writer.Error!void {
-    return stringThen(w, bytes, "");
+    return writeStringThen(w, bytes, "");
 }
 
 /// The first DEL or control character of Latin-1. In UTF-8 the second is 0xc2 and the character itself, and no

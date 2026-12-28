@@ -17,12 +17,13 @@ const blackbox = b.dependency("blackbox", .{ .target = target, .optimize = optim
 exe.root_module.addImport("blackbox", blackbox.module("blackbox"));
 ```
 
-Two sinks are modules of their own, made when a build asks for them, each by a function of
+Three sinks are modules of their own, made when a build asks for them, each by a function of
 blackbox's `build.zig`, and what one needs is fetched on the first ask:
 
 | Module | Made by | For | Fetches |
 |---|---|---|---|
 | `blackbox_jsonl` | `jsonl` | [JSON Lines](#json-lines) | [strand](https://github.com/pedronaugusto/strand) |
+| `blackbox_otlp` | `otlp` | [an OpenTelemetry receiver](#otlp) | strand |
 | `blackbox_chronicle` | `chronicle` | [a chronicle journal](#chronicle) | [chronicle](https://github.com/pedronaugusto/chronicle) and strand |
 
 ```zig
@@ -31,7 +32,7 @@ exe.root_module.addImport("blackbox_jsonl", jsonl);
 ```
 
 A function returns null while a package it needs is not fetched yet: return from `build`, and Zig
-fetches it and runs the build again. A program that asks for neither fetches neither. blackbox has
+fetches it and runs the build again. A program that asks for none fetches none. blackbox has
 no build options.
 
 ## Status
@@ -230,6 +231,43 @@ log.info(io, "rotated", .{});
 try json.flush(io);
 ```
 <!-- END GENERATED -->
+
+### OTLP
+
+`blackbox_otlp` (made by `otlp` in blackbox's `build.zig`, over strand) sends records and the spans that ended to
+an OpenTelemetry receiver, as the JSON form of OTLP over HTTP. It has no HTTP client: a function of the
+program's makes the request, with the address, the credentials and the timeout the program has.
+
+```zig
+const blackbox_otlp = @import("blackbox_otlp");
+
+/// Posts one batch. It does not log to the sink's logger: each batch would make the next.
+fn send(context: *anyopaque, io: std.Io, request: blackbox_otlp.Request) std.Io.Cancelable!blackbox_otlp.Answer {
+    const receiver: *Receiver = @ptrCast(@alignCast(context));
+    const status = receiver.post(io, request.path(), blackbox_otlp.Request.content_type, request.bytes) catch |err| switch (err) {
+        error.Canceled => return error.Canceled,
+        // No answer: the batch goes again.
+        else => return .{ .status = null },
+    };
+    return .{ .status = status };
+}
+
+var sink: blackbox_otlp.OtlpSink = try .init(gpa, .{ .context = &receiver, .send = send }, .{ .service = "shop" });
+defer sink.deinit(io);
+try sink.start(io);
+var logger: blackbox.Logger = try .init(gpa, &.{&sink.sink}, .{});
+defer logger.deinit(io);
+
+var span = logger.scoped(.http).span(io, .info, "request", .{});
+defer span.end(io);
+span.kind = .server;
+work() catch |err| span.fail(err);
+```
+
+A record is written into a buffer and the call goes on. Batches go half full or five seconds old, and again while
+the receiver is busy or gone, for a minute. The three buffers are all the memory there is: once one is full, the
+newest records are dropped and counted (`sink.status(io)`). `deinit` sends what is left, for at most
+`stop_within`.
 
 ### chronicle
 

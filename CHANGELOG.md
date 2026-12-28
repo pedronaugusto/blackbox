@@ -17,6 +17,8 @@ All notable changes to blackbox are documented here. The format follows
 
 - A field may be a struct, a tagged union, a tuple, an array or a slice of anything a field may be: an object or a list (`blackbox.Object`, `blackbox.List`), which the text sink writes as `request.method=GET` and `[1,2]`, and the JSON Lines sink as JSON's. What the record's limit leaves out of one is marked, as a cut text is, and one is held to 16 deep.
 - `blackbox.TraceContext` reads and writes W3C Trace Context's `traceparent` and `tracestate`. `spanUnder` on a scope's calls begins a span under a caller's, and `Span.context` gives what to send on. A header that breaks the form begins a new trace.
+- `blackbox_otlp`, made by `otlp` in `build.zig`: a sink that sends records and spans to an OpenTelemetry receiver as OTLP's JSON form, through a function of the program's that makes the request. Batches, their retries and the memory they take are bounded, and what is lost is counted.
+- `blackbox_jsonl.writeString`, `blackbox_jsonl.writeText`, `blackbox_jsonl.writeStringThen` and `blackbox_jsonl.writeFloat`: the JSON Lines sink's own strings and numbers, for a sink over it.
 - `Span.kind` and `Span.status`, and `Span.fail`, which sets the status and records the error; `Record.ended` has them with the span's duration and parent as numbers, for a sink that writes spans in a form of their own, and `Record.given` the fields without those two.
 - `columns` in the text sink's options: what a line holds, in order, among them the time of day alone and journald's `<6>`.
 - `names` in the JSON Lines sink's options: the names of a record's own members, or none for one left out.

@@ -356,7 +356,7 @@ const Turning = struct {
     /// Whether the file is to be changed before `size` bytes more go to it.
     fn due(t: *const Turning, length: u64, size: usize) bool {
         if (length == 0) return false;
-        if (t.rotation.size) |most| if (length +| size > most.raw()) return true;
+        if (t.rotation.size) |most| if (most.compare(.fromRaw(length +| size)) == .lt) return true;
         const period = t.period orelse return false;
         return period < t.now orelse return false;
     }

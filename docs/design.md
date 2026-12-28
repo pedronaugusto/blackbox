@@ -192,12 +192,13 @@ filling for each signal and one being sent. Writing a record only fills a buffer
 no call. A batch the receiver could not take (429, 502, 503, 504, or no answer) is sent again, later each time,
 until `give_up`; meanwhile the buffers fill, and once one is full the newest records are dropped, each counted
 as the sink's failure. A batch refused for any other reason is dropped at once and counted, since it would be
-refused again. `stop` sends what is left once, within the time it is given, and drops the rest counted.
+refused again. `stop` sends what is left once, within `Options.stop_within`, and drops the rest counted. A span's `tracestate` is
+not exported, since its record does not hold it.
 
 ## Modules
 
 `blackbox` depends on aegis and almanac alone, so the toolchain may log through it. `blackbox_jsonl`
-(the JSON Lines sink, over strand), `blackbox_otlp` (the OTLP sink, over `blackbox_jsonl` and strand) and
+(the JSON Lines sink, over strand), `blackbox_otlp` (the OTLP sink, over `blackbox_jsonl`) and
 `blackbox_chronicle` (the chronicle sink, over chronicle and `blackbox_jsonl`) are each made by a function of
 blackbox's `build.zig` (`jsonl`, `otlp`, `chronicle`), on the first ask and kept with the instance. strand and chronicle are lazy dependencies those functions alone
 ask for, so a program on `blackbox` alone fetches neither. The build takes no options: every project

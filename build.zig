@@ -1,7 +1,7 @@
 const std = @import("std");
 
 /// What a project that depends on blackbox builds: the `blackbox` module, which imports aegis and
-/// almanac alone. Its two sinks over other packages are `jsonl`'s and `chronicle`'s to make, on
+/// almanac alone. Its sinks over other packages are `jsonl`'s, `otlp`'s and `chronicle`'s to make, on
 /// first ask: strand and chronicle are lazy dependencies those functions ask for, so a program on
 /// `blackbox` alone never fetches them. The build takes no options. The tests, checks and gate are
 /// `dev`'s.
@@ -43,6 +43,27 @@ pub fn jsonl(dep: *std.Build.Dependency) ?*std.Build.Module {
             .{ .name = "almanac", .module = d.dependency("almanac", .{ .target = target, .optimize = optimize }).module("almanac") },
             .{ .name = "blackbox", .module = core },
             .{ .name = "strand", .module = strand.module("strand") },
+        },
+    });
+}
+
+/// `blackbox_otlp`, the sink that sends records and spans to an OpenTelemetry receiver, over this instance's
+/// `blackbox_jsonl`, whose strings it writes: made and kept as `jsonl` is, and null until strand is fetched.
+pub fn otlp(dep: *std.Build.Dependency) ?*std.Build.Module {
+    const d = dep.builder;
+    if (d.modules.get("blackbox_otlp")) |made| return made;
+    const core = dep.module("blackbox");
+    const target = core.resolved_target.?;
+    const optimize = core.optimize.?;
+    const lines = jsonl(dep) orelse return null;
+    return d.addModule("blackbox_otlp", .{
+        .root_source_file = d.path("src/otlp.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "aegis", .module = d.dependency("aegis", .{ .target = target, .optimize = optimize }).module("aegis") },
+            .{ .name = "blackbox", .module = core },
+            .{ .name = "blackbox_jsonl", .module = lines },
         },
     });
 }
@@ -110,6 +131,7 @@ pub fn dev(b: *std.Build, tools: type) void {
     // either is used, so one more pass is enough.
     const chronicle_asked = chronicle(package);
     const jsonl_sink = jsonl(package) orelse return;
+    const otlp_sink = otlp(package) orelse return;
     const chronicle_sink = chronicle_asked orelse return;
     const strand = p.dependency("strand", .{ .target = target, .optimize = optimize });
     const journal = p.dependency("chronicle", .{ .target = target, .optimize = optimize });
@@ -119,6 +141,13 @@ pub fn dev(b: *std.Build, tools: type) void {
             .{ .name = "blackbox_jsonl", .module = jsonl_sink },
             .{ .name = "strand", .module = strand.module("strand") },
             .{ .name = "almanac", .module = almanac },
+            .{ .name = "shakedown", .module = shakedown.module("shakedown") },
+        } },
+        .{ .name = "blackbox-otlp-tests", .root = "src/testing/otlp_test.zig", .imports = &.{
+            .{ .name = "blackbox", .module = blackbox },
+            .{ .name = "blackbox_otlp", .module = otlp_sink },
+            .{ .name = "strand", .module = strand.module("strand") },
+            .{ .name = "aegis", .module = aegis },
             .{ .name = "shakedown", .module = shakedown.module("shakedown") },
         } },
         .{ .name = "blackbox-chronicle-tests", .root = "src/testing/chronicle_test.zig", .imports = &.{
@@ -204,7 +233,7 @@ pub fn dev(b: *std.Build, tools: type) void {
         .package = "blackbox",
         .program = p.path("ci/consumer.zig"),
         .modules = &.{"blackbox"},
-        .functions = &.{ "jsonl", "chronicle" },
+        .functions = &.{ "jsonl", "otlp", "chronicle" },
     });
     tools.preflight.addCi(b, p, .{
         .tests = test_step,
