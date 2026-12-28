@@ -9,7 +9,7 @@
 //! in a ring.
 //!
 //! Locks, in the order they are taken: the consumer (one turn at a time), the shared queue, the
-//! scratch buffer, then a sink's own. A log call never fails and never returns an error: a sink's
+//! scratch buffer, the kept records taken out, those being kept, then a sink's own. A log call never fails and never returns an error: a sink's
 //! failure is counted, reported as a record to the other sinks, and the sink tried again at the
 //! next record. A log call blocks cancellation for its own length, so a canceled task never
 //! leaves half a record; the cancellation stays pending for its next cancellation point.
@@ -32,6 +32,8 @@ const Sink = @import("Sink.zig");
 const Record = @import("Record.zig");
 const encode = @import("encode.zig");
 const queue = @import("queue.zig");
+const Kept = @import("Kept.zig");
+const Limiter = @import("Limiter.zig");
 
 pub const Options = struct {
     /// The lowest level written, in every scope and to every sink. `Logger.setLevels` gives a scope a level
@@ -44,6 +46,10 @@ pub const Options = struct {
     /// A record's most bytes: longer texts are cut, and fields that do not fit even so left out, the
     /// record counted as cut. At least 1 KiB.
     max_record: aegis.units.Bytes(u32) = .literal("16KiB"),
+    /// How many records each callsite writes in a period; no limit when null.
+    limit: ?Limiter.Limit = null,
+    /// The records below the levels written to keep for an error; none when null.
+    keep: ?Kept.Keep = null,
 };
 
 pub const Delivery = union(enum) { sync, queued: Queued };
@@ -65,6 +71,8 @@ pub const Status = struct {
     dropped: Records,
     /// Records with a text cut, or a field left out, at `max_record`.
     cut: Records,
+    /// Records `Options.limit` left out.
+    limited: Records,
     /// Records logged through `std.log` before a core was installed.
     before_install: Records,
 };
@@ -89,6 +97,16 @@ pub const Point = enum {
     ring_after_state_check,
 };
 
+/// What becomes of a record.
+pub const Verdict = enum {
+    /// Nothing.
+    no,
+    /// It is written.
+    write,
+    /// It is kept for an error (`Options.keep`).
+    keep,
+};
+
 const DrainState = enum(u8) { idle, running, stopped };
 const Sleep = enum(u8) { awake, asleep };
 const ErrorCode = enum(u16) { none = 0, _ };
@@ -99,7 +117,7 @@ const Health = enum(u8) { healthy, failing, recovering };
 const Own = enum(u8) { none, unflushed };
 
 /// What a call compares its level with: the lowest level some scope and some sink let through, doubled, and
-/// one more where a call at that level or above still has to be looked up (`admits`). A record is off by one
+/// one more where a call at that level or above still has to be looked up (`judge`). A record is off by one
 /// load, one compare and one branch whatever is set.
 const Gate = enum(u8) {
     _,
@@ -180,6 +198,9 @@ sleep: aegis.Atomic(Sleep) = .init(.awake),
 dropped: aegis.Atomic(Records) = .init(.fromRaw(0)),
 dropped_reported: aegis.Atomic(Records) = .init(.fromRaw(0)),
 cut: aegis.Atomic(Records) = .init(.fromRaw(0)),
+limited: aegis.Atomic(Records) = .init(.fromRaw(0)),
+limiter: ?Limiter,
+kept: ?Kept,
 
 pub fn init(gpa: Allocator, sinks: []const *Sink, options: Options) error{OutOfMemory}!Core {
     aegis.assert.invariant(options.max_record.compare(.literal("1KiB")) != .lt, "blackbox: max_record is at least 1 KiB");
@@ -206,7 +227,10 @@ pub fn init(gpa: Allocator, sinks: []const *Sink, options: Options) error{OutOfM
     // The shared queue is always a source of the drain's turns.
     var sources: std.ArrayList(Source) = try .initCapacity(gpa, 1);
     errdefer sources.deinit(gpa);
-    return .{
+    var limiter: ?Limiter = if (options.limit) |limit| try Limiter.init(gpa, limit) else null;
+    errdefer if (limiter) |*l| l.deinit(gpa);
+    const kept: ?Kept = if (options.keep) |keep| try Kept.init(gpa, keep, options.max_record.raw()) else null;
+    var core: Core = .{
         .gpa = gpa,
         .slots = slots,
         .options = options,
@@ -216,7 +240,11 @@ pub fn init(gpa: Allocator, sinks: []const *Sink, options: Options) error{OutOfM
         .scratch = .init(scratch),
         .shared = .init(.{ .bytes = ring }),
         .consumer = .init(.{ .local = local, .sources = sources }),
+        .limiter = limiter,
+        .kept = kept,
     };
+    core.gate = .init(core.gateNow());
+    return core;
 }
 
 /// Frees the core. Asserts the drain is not running and every producer was released.
@@ -232,6 +260,8 @@ pub fn deinit(core: *Core, io: Io) void {
     consumer.released.deinit(core.gpa);
     core.gpa.free(consumer.local);
     core.gpa.free(core.scratch.teardown().*);
+    if (core.limiter) |*limiter| limiter.deinit(core.gpa);
+    if (core.kept) |*kept| kept.deinit(core.gpa);
     core.gpa.free(core.slots);
     core.gpa.free(core.cells);
     core.* = undefined;
@@ -266,21 +296,30 @@ fn gateNow(core: *const Core) Gate {
         }
         lowest = lowest.higher(sinks);
     }
-    return .of(lowest, looks_up);
+    // A record below the levels may be kept, and one within them past its callsite's limit.
+    if (core.kept) |*kept| lowest = lowest.lower(.of(kept.keep.level));
+    return .of(lowest, looks_up or core.kept != null or core.limiter != null);
 }
 
-/// Whether a record at `level` in `scope` is written, as things are now: the one answer for a call that logs
-/// and for one that asks.
-pub inline fn admits(core: *const Core, level: Level, scope: []const u8) bool {
+/// What becomes of a record at `level` in `scope`, as things are now and before any limit: the one answer for a
+/// call that logs and for one that asks.
+pub inline fn judge(core: *const Core, level: Level, scope: []const u8) Verdict {
     const gate = core.gate.load(.monotonic);
-    if (!gate.opens(level)) return false;
-    if (!gate.looksUp()) return true;
-    return core.admitsIn(level, scope);
+    if (!gate.opens(level)) return .no;
+    if (!gate.looksUp()) return .write;
+    return core.lookUp(level, scope);
+}
+
+/// The answer where the level alone does not give it.
+fn lookUp(core: *const Core, level: Level, scope: []const u8) Verdict {
+    @branchHint(.unlikely);
+    if (core.admitsIn(level, scope)) return .write;
+    if (core.kept) |*kept| if (level.passes(kept.keep.level)) return .keep;
+    return .no;
 }
 
 /// The answer where a scope has a level of its own: the logger's for the scope, then any sink's.
 fn admitsIn(core: *const Core, level: Level, scope: []const u8) bool {
-    @branchHint(.unlikely);
     const key: Filter.Key = .of(scope);
     if (!core.filter.thresholdOf(key).passes(level)) return false;
     for (core.slots) |*slot| if (slot.filter.thresholdOf(key).passes(level)) return true;
@@ -315,6 +354,7 @@ pub fn status(core: *const Core) Status {
     return .{
         .dropped = core.dropped.load(.monotonic),
         .cut = core.cut.load(.monotonic),
+        .limited = core.limited.load(.monotonic),
         .before_install = before_install.load(.monotonic),
     };
 }
@@ -353,22 +393,62 @@ pub const Context = struct {
 /// One call: its record encoded and delivered, if its level is on.
 pub fn emit(target: Target, io: Io, site: *const Site, context: Context, fields: anytype) void {
     const core = target.of();
-    // `admits`, its scope looked at only where the gate asks for it.
+    // `judge`, its scope looked at only where the gate asks for it.
     const gate = core.gate.load(.monotonic);
     if (!gate.opens(site.level)) return;
-    if (gate.looksUp() and !core.admitsIn(site.level, context.scope orelse site.scope)) return;
+    var verdict: Verdict = .write;
+    if (gate.looksUp()) {
+        verdict = core.lookUp(site.level, context.scope orelse site.scope);
+        if (verdict == .no or (verdict == .write and !withinLimit(target, io, site, context))) return;
+    }
     const protection = io.swapCancelProtection(.blocked);
     defer _ = io.swapCancelProtection(protection);
     const head: Record.Head = .{ .site = site, .at = almanac.now(io), .trace = context.trace, .span = context.span, .sampled = context.sampled, .scope = context.scope };
     const m = encode.measure(fields, core.payloadLimit());
     const encoded: Encoded(@TypeOf(fields)) = .{ .head = head, .fields = fields, .measure = &m, .limit = core.payloadLimit() };
-    deliver(target, io, &encoded);
+    deliver(target, io, verdict, &encoded);
 }
 
-/// A record ready to write (`len` and `write`), to where its target's delivery takes it. The caller
-/// has checked its level and blocked cancellation.
-pub fn deliver(target: Target, io: Io, encoded: anytype) void {
+/// Whether the callsite may write another record in this period; one that may not is counted. The first call of a
+/// period says, before its own record, how many the last one left out.
+fn withinLimit(target: Target, io: Io, site: *const Site, context: Context) bool {
     const core = target.of();
+    const limiter = if (core.limiter) |*limiter| limiter else return true;
+    const answer = limiter.ask(site, .fromTimestamp(Io.Clock.awake.now(io), .exact));
+    if (!answer.writes) _ = core.limited.fetchAddWrapping(.fromRaw(1), .monotonic);
+    if (answer.left_out > 0) {
+        const protection = io.swapCancelProtection(.blocked);
+        defer _ = io.swapCancelProtection(protection);
+        const fields = .{ .message = site.message, .left_out = answer.left_out };
+        const m = encode.measure(fields, core.payloadLimit());
+        const encoded: Encoded(@TypeOf(fields)) = .{
+            .head = .{ .site = leftOutSite(site.level), .at = almanac.now(io), .scope = context.scope orelse site.scope },
+            .fields = fields,
+            .measure = &m,
+            .limit = core.payloadLimit(),
+        };
+        deliver(target, io, .write, &encoded);
+    }
+    return answer.writes;
+}
+
+/// The site of a record that says how many a limit left out, at their level.
+fn leftOutSite(level: Level) *const Site {
+    return switch (level) {
+        inline else => |l| Site.of(l, .blackbox, "records left out"),
+    };
+}
+
+/// A record ready to write (`len` and `write`), to where its verdict and its target's delivery take it: `.write`
+/// or `.keep`. The caller has blocked cancellation.
+pub fn deliver(target: Target, io: Io, verdict: Verdict, encoded: anytype) void {
+    const core = target.of();
+    if (verdict == .keep) {
+        @branchHint(.unlikely);
+        const kept = if (core.kept) |*kept| kept else return;
+        if (kept.add(io, encoded)) core.countCut();
+        return;
+    }
     switch (core.options.delivery) {
         .sync => core.renderNow(io, encoded),
         .queued => switch (target) {
@@ -763,10 +843,38 @@ fn renderInternal(core: *Core, io: Io, site: *const Site, fields: anytype, skip:
     }
 }
 
-/// Renders a record to every sink whose levels take it, each under its own lock.
+/// Renders a record to every sink whose levels take it, each under its own lock; the kept records before one that
+/// asks for them, to the same sinks.
 pub fn renderAll(core: *Core, io: Io, record: *const Record) void {
+    if (core.kept) |*kept| if (record.level.passes(kept.keep.on)) core.renderKept(io, kept, record.level, record.scope);
+    core.renderAs(io, record, record.level, record.scope);
+}
+
+/// Renders the kept records, which are kept no more, to every sink that takes `level` in `scope`.
+fn renderKept(core: *Core, io: Io, kept: *Kept, level: Level, scope: []const u8) void {
+    var half = kept.taken.acquireUncancelable(io);
+    defer half.deinit(io);
+    var records = kept.take(io, half.value());
+    while (records.next()) |bytes| {
+        const record = Record.read(bytes);
+        core.renderAs(io, &record, level, scope);
+    }
+}
+
+/// Renders the kept records now, after what is queued, to every sink that takes the level they are kept for.
+pub fn writeKept(core: *Core, io: Io) void {
+    const kept = if (core.kept) |*kept| kept else return;
+    const protection = io.swapCancelProtection(.blocked);
+    defer _ = io.swapCancelProtection(protection);
+    core.turn(io, .ordinary);
+    core.renderKept(io, kept, kept.keep.on, "");
+    core.flushSinks(io);
+}
+
+/// Renders a record to every sink that takes `level` in `scope`.
+fn renderAs(core: *Core, io: Io, record: *const Record, level: Level, scope: []const u8) void {
     for (core.slots) |*slot| {
-        if (!takes(slot, record.level, record.scope)) continue;
+        if (!takes(slot, level, scope)) continue;
         const result = blk: {
             var sink = slot.sink.acquireUncancelable(io);
             defer sink.deinit(io);

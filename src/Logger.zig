@@ -21,6 +21,8 @@ pub const Queued = Core.Queued;
 pub const Records = Core.Records;
 pub const Status = Core.Status;
 pub const SinkStatus = Core.SinkStatus;
+pub const Limit = @import("Limiter.zig").Limit;
+pub const Keep = @import("Kept.zig").Keep;
 
 core: Core,
 /// Private: the task `start` made, until `stop` joins it.
@@ -115,6 +117,12 @@ pub fn drain(logger: *Logger, io: Io) Io.Cancelable!void {
 /// Renders what is queued now, then flushes every sink.
 pub fn flush(logger: *Logger, io: Io) void {
     logger.core.flush(io);
+}
+
+/// Writes the records kept for an error (`Options.keep`) now, after what is queued, and keeps them no more: for a
+/// failure the program notices without logging one. Nothing when none are kept.
+pub fn writeKept(logger: *Logger, io: Io) void {
+    logger.core.writeKept(io);
 }
 
 pub fn status(logger: *const Logger) Status {

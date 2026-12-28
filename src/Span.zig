@@ -177,10 +177,10 @@ pub fn err(span: *const Span, io: Io, comptime message: []const u8, fields: anyt
     span.log(io, .err, message, fields);
 }
 
-/// Whether a record at `level` logged through the span would be written now.
+/// Whether a record at `level` logged through the span would be written now, or kept for an error.
 pub fn enabled(span: *const Span, comptime level: Level) bool {
     if (comptime !level.passes(lowest_floor)) return false;
-    return level.passes(span.floor) and span.target.of().admits(level, span.scope);
+    return level.passes(span.floor) and span.target.of().judge(level, span.scope) != .no;
 }
 
 /// A record in the span, with its scope, trace and id, unless the scope's floor is above it. A level
@@ -244,7 +244,8 @@ pub fn end(span: *Span, io: Io) void {
     aegis.assert.invariant(!span.ended, "blackbox: a span ended twice");
     span.ended = true;
     const site = span.site orelse return;
-    if (!span.target.of().admits(site.level, span.scope)) return;
+    const verdict = span.target.of().judge(site.level, span.scope);
+    if (verdict == .no) return;
     const protection = io.swapCancelProtection(.blocked);
     defer _ = io.swapCancelProtection(protection);
     const passed = span.started.saturatingDurationTo(monotonic(io));
@@ -265,5 +266,5 @@ pub fn end(span: *Span, io: Io) void {
         .cut = span.cut,
         .ended = .{ .took = took.convertClamped(.nanosecond, u64, .exact), .parent = span.parent, .kind = span.kind, .status = span.status },
     };
-    Core.deliver(span.target, io, &raw);
+    Core.deliver(span.target, io, verdict, &raw);
 }

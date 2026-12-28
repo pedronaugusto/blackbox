@@ -65,11 +65,11 @@ fn Calls(comptime scope: @EnumLiteral(), comptime source: ?std.lang.SourceLocati
             s.log(io, .err, message, fields);
         }
 
-        /// Whether a record at `level` would be written now: what the calls ask themselves, for a program
+        /// Whether a record at `level` would be written now, or kept for an error: what the calls ask themselves, for a program
         /// that gathers its fields only then. False at compile time below the scope's floor.
         pub fn enabled(s: @This(), comptime level: Level) bool {
             if (comptime !level.passes(floor)) return false;
-            return s.target.of().admits(level, @tagName(scope));
+            return s.target.of().judge(level, @tagName(scope)) != .no;
         }
 
         /// A record at `level`, unless the scope's compile-time floor is above it. A field's `format`

@@ -161,6 +161,21 @@ it is in, then renders what the queues hold at that moment. Under `.sync`, `star
 a program that picks delivery from its configuration calls it either way. A program that wants the
 drain on a task of its own runs `Logger.drain` there and ends it before `deinit`.
 
+A callsite that would flood the log is limited, and what the levels leave out can be kept for an error:
+
+```zig
+var logger: blackbox.Logger = try .init(gpa, &.{&text.sink}, .{
+    // Each callsite's first ten records in a second at info and below, then one in a hundred. The next second's
+    // first record comes after one that says how many were left out.
+    .limit = .{ .first = 10, .then = 100 },
+    // The last 256 KiB of debug records, written before the first record at err.
+    .keep = .{ .level = .debug, .on = .err },
+});
+```
+
+`logger.writeKept(io)` writes the kept records at any other time. A release build's compile-time floor is info, so
+there `std_options` lowers the floor of a scope whose debug records are to be kept.
+
 An error's trace is a field as well. A sink writes its addresses, or, with `.symbols = true` in its options, the
 file, line and function at each:
 
@@ -312,7 +327,8 @@ logger (`Logger.sinkStatus`). The sink's two are read while nothing logs to it; 
 
 - It reads and writes the headers of W3C Trace Context, and no other tracing system's.
 - It keeps no metrics: a count or a timing is a field of a record.
-- It neither samples nor limits rates: levels and scopes filter.
+- It samples no trace of its own: a limit counts a callsite's records, and a span under another service's has
+  that one's sampling.
 - It compresses no old file and sends none away.
 - It reads no log back, and no environment: the text sink's colour is the caller's to choose.
 - It does not build for 32-bit x86.

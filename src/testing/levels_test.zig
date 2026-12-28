@@ -1,4 +1,5 @@
-//! Levels by scope and by sink: what is written, what is asked, and a change while tasks log.
+//! Levels by scope and by sink: what is written, what is asked, and a change while tasks log. What is to be written
+//! is at info or above, which every build mode's compile-time floor admits.
 const std = @import("std");
 const testing = std.testing;
 const Io = std.Io;
@@ -35,27 +36,27 @@ test "levels: a scope's own level, off among them, and what is asked is what is 
     var a: Lines = undefined;
     a.init();
     defer a.deinit();
-    var logger: Logger = try .init(testing.allocator, &.{&a.text.sink}, .{ .level = .warn });
+    var logger: Logger = try .init(testing.allocator, &.{&a.text.sink}, .{ .level = .err });
     defer logger.deinit(io);
     const http = logger.scoped(.http);
     const db = logger.scoped(.db);
+    try testing.expect(!http.enabled(.info));
+    try logger.setLevels(.{ .default = .err, .scopes = &.{ .{ .name = "http", .level = .info }, .{ .name = "db", .level = null } } });
+    try testing.expect(http.enabled(.info));
     try testing.expect(!http.enabled(.debug));
-    try logger.setLevels(.{ .default = .warn, .scopes = &.{ .{ .name = "http", .level = .debug }, .{ .name = "db", .level = null } } });
-    try testing.expect(http.enabled(.debug));
-    try testing.expect(!http.enabled(.trace));
     try testing.expect(!db.enabled(.err));
-    try testing.expect(logger.scoped(.other).enabled(.warn));
-    try testing.expect(!logger.scoped(.other).enabled(.info));
-    http.debug(io, "written", .{});
-    http.trace(io, "hidden", .{});
+    try testing.expect(logger.scoped(.other).enabled(.err));
+    try testing.expect(!logger.scoped(.other).enabled(.warn));
+    http.info(io, "written", .{});
+    http.debug(io, "hidden", .{});
     db.err(io, "hidden", .{});
-    logger.scoped(.other).info(io, "hidden", .{});
-    logger.scoped(.other).warn(io, "written too", .{});
+    logger.scoped(.other).warn(io, "hidden", .{});
+    logger.scoped(.other).err(io, "written too", .{});
     try expect.equal(@as(usize, 2), a.count());
     // A span and its records are its scope's.
-    var span = http.span(io, .debug, "request", .{});
-    try testing.expect(span.enabled(.debug) and !span.enabled(.trace));
-    span.debug(io, "in it", .{});
+    var span = http.span(io, .info, "request", .{});
+    try testing.expect(span.enabled(.info) and !span.enabled(.debug));
+    span.info(io, "in it", .{});
     span.end(io);
     try expect.equal(@as(usize, 4), a.count());
     // Back to one level for every scope.
@@ -75,18 +76,18 @@ test "levels: a sink takes what its own levels let through, and what none takes 
     defer file.deinit();
     var logger: Logger = try .init(testing.allocator, &.{ &console.text.sink, &file.text.sink }, .{ .level = .trace });
     defer logger.deinit(io);
-    try logger.setSinkLevels(0, .{ .default = .warn });
-    try logger.setSinkLevels(1, .{ .default = .info, .scopes = &.{.{ .name = "http", .level = .debug }} });
+    try logger.setSinkLevels(0, .{ .default = .err });
+    try logger.setSinkLevels(1, .{ .default = .warn, .scopes = &.{.{ .name = "http", .level = .info }} });
     const http = logger.scoped(.http);
     const db = logger.scoped(.db);
-    http.debug(io, "a", .{});
-    db.info(io, "b", .{});
+    http.info(io, "a", .{});
+    db.warn(io, "b", .{});
     http.err(io, "c", .{});
     try expect.equal(@as(usize, 1), console.count());
     try expect.equal(@as(usize, 3), file.count());
     // The logger's levels let both through; no sink takes them.
-    try testing.expect(!db.enabled(.debug));
-    try testing.expect(!http.enabled(.trace));
+    try testing.expect(!db.enabled(.info));
+    try testing.expect(!http.enabled(.debug));
     // The logger's levels still stand above a sink's.
     logger.setLevel(.err);
     http.warn(io, "d", .{});
@@ -101,10 +102,10 @@ test "levels: more scopes than the logger has room for are refused, and nothing 
     defer a.deinit();
     var logger: Logger = try .init(testing.allocator, &.{&a.text.sink}, .{ .max_scope_levels = 1 });
     defer logger.deinit(io);
-    try logger.setLevels(.{ .scopes = &.{.{ .name = "http", .level = .debug }} });
+    try logger.setLevels(.{ .default = .warn, .scopes = &.{.{ .name = "http", .level = .info }} });
     try expect.failure(error.TooManyScopes, logger.setLevels(.{ .default = null, .scopes = &.{ .{ .name = "a", .level = .err }, .{ .name = "b", .level = .err } } }));
-    try testing.expect(logger.scoped(.http).enabled(.debug));
-    try testing.expect(logger.scoped(.a).enabled(.info));
+    try testing.expect(logger.scoped(.http).enabled(.info));
+    try testing.expect(logger.scoped(.a).enabled(.warn) and !logger.scoped(.a).enabled(.info));
 }
 
 test "levels: a logger's memory runs out at each step" {
@@ -125,13 +126,13 @@ test "levels: a change while tasks log leaves every scope at its old level or it
     defer a.deinit();
     var logger: Logger = try .init(testing.allocator, &.{&a.text.sink}, .{});
     defer logger.deinit(io);
-    const always: Levels.Scope = .{ .name = "always", .level = .debug };
-    try logger.setLevels(.{ .scopes = &.{always} });
+    const always: Levels.Scope = .{ .name = "always", .level = .info };
+    try logger.setLevels(.{ .default = .warn, .scopes = &.{always} });
     const Task = struct {
         fn log(l: *Logger, tio: Io) void {
             for (0..200) |_| {
-                l.scoped(.always).debug(tio, "kept", .{});
-                l.scoped(.never).debug(tio, "hidden", .{});
+                l.scoped(.always).info(tio, "kept", .{});
+                l.scoped(.never).info(tio, "hidden", .{});
             }
         }
     };
@@ -140,7 +141,7 @@ test "levels: a change while tasks log leaves every scope at its old level or it
     for (0..200) |i| {
         // `always` keeps its cell while others come and go beside it.
         const other: Levels.Scope = .{ .name = if (i % 2 == 0) "even" else "odd", .level = .trace };
-        try logger.setLevels(.{ .scopes = &.{ other, always } });
+        try logger.setLevels(.{ .default = .warn, .scopes = &.{ other, always } });
     }
     first.await(io);
     try expect.equal(@as(usize, 200), a.count());
