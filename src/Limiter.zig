@@ -129,7 +129,7 @@ fn cellOf(limiter: *Limiter, site: *const Site) ?*Cell {
 
 /// `ms` milliseconds on the clock.
 fn at(ms: i64) Monotonic {
-    return .fromTimestampClamped(std.Io.Timestamp.zero.addDuration(.fromMilliseconds(ms)), .down);
+    return .fromSinceEpoch(aegis.units.Duration(.millisecond, i64).fromRaw(ms).convert(.nanosecond, i96, .exact));
 }
 
 test "the first of a period, then one in so many, and what was left out told once" {

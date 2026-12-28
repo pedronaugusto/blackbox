@@ -227,8 +227,8 @@ pub const OtlpSink = struct {
             self.due.broadcast(io);
             const deadline = after(monotonic(io), self.options.stop_within);
             while (!state.value().ended) {
+                // glint-ignore: Z026 -- what the task has not sent by then is counted as dropped below
                 state.waitUncancelable(&self.over, io, .{ .deadline = deadline.toIoTimestamp() }) catch |err| switch (err) {
-                    // glint-ignore: Z026 -- what the task has not sent by then is counted as dropped below
                     error.Timeout, error.WaiterLimit => break,
                 };
             }
@@ -325,8 +325,8 @@ pub const OtlpSink = struct {
     /// The task: a batch at a time, until `stop`.
     fn run(self: *OtlpSink, io: Io) void {
         while (true) {
+            // glint-ignore: Z026 -- a cancel is `stop`'s, which counts what is left as dropped
             const taken = self.next(io) catch |err| switch (err) {
-                // glint-ignore: Z026 -- a cancel is `stop`'s, which counts what is left as dropped
                 error.Canceled => break,
             };
             const job = taken orelse break;
