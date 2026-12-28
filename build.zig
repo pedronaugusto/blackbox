@@ -193,9 +193,9 @@ pub fn dev(b: *std.Build, tools: type) void {
     });
     test_step.dependOn(&b.addRunArtifact(floors).step);
     check.dependOn(&floors.step);
-    // A secret logged by accident does not compile.
+    // A secret logged by accident does not compile, nor does a field of a type no record holds.
     if (test_filter == null or std.mem.find(u8, "secret", test_filter.?) != null) {
-        for (secret_rejections, 0..) |message, case| {
+        for (rejections, 0..) |message, case| {
             const rejection_options = b.addOptions();
             rejection_options.addOption(usize, "case", case);
             const rejected = b.addObject(.{
@@ -242,11 +242,14 @@ pub fn dev(b: *std.Build, tools: type) void {
 }
 
 /// What each case of src/testing/secret_rejected.zig is refused with.
-const secret_rejections = [_][]const u8{
+const rejections = [_][]const u8{
     "the field fields.key holds one",
     "the field fields.bytes holds one",
     "the field fields.config.key holds one",
     "the field fields.message.args.0 holds one",
     "the field fields.message.args.0 holds one",
     "the field fields.message.args.0.server.tls.config.key holds one",
+    "the field fields.key holds one",
+    "the field fields.keys holds one",
+    "or a struct, a tagged union, a list or an optional of those",
 };

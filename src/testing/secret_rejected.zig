@@ -1,4 +1,5 @@
-//! Each case logs a secret, which must not compile: build.zig names the message each is refused with.
+//! Each case logs what must not compile, a secret or, the last, a union that does not say what it holds: build.zig
+//! names the message each is refused with.
 const std = @import("std");
 const aegis = @import("aegis");
 const blackbox = @import("blackbox");
@@ -21,6 +22,9 @@ export fn rejected() void {
             const nested: Nested = .{ .server = .{ .tls = .{ .config = .{ .name = "a", .key = .init(7) } } } };
             blackbox.std_log.logFn(.info, .app, "{*}", .{&nested});
         },
+        6 => _ = log.with(.{ .key = aegis.Secret(u64).init(7) }),
+        7 => log.info(io, "keys", .{ .keys = [_]aegis.Secret(u64){.init(7)} }),
+        8 => log.info(io, "union", .{ .x = @as(union { a: u8 }, .{ .a = 1 }) }),
         else => @compileError("no such case"),
     }
 }

@@ -1,11 +1,11 @@
 {
   "seams": [
     {
-      "file": "src/jsonl/input.zig",
+      "file": "src/sink/input.zig",
       "rules": [
         "A009"
       ],
-      "reason": "the sink reads one byte of the file it writes, the last, and only compares it with a line break"
+      "reason": "a sink reads one byte of the file it writes, the last, and only compares it with a line break; and it lists the names in that file's directory, taking only those it gives a rotated file, the name, a dot and ten digits"
     },
     {
       "file": "src/Record.zig",
