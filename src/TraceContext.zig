@@ -1,9 +1,9 @@
 //! A trace carried between services: W3C Trace Context's `traceparent` and `tracestate` headers, read and
-//! written (https://www.w3.org/TR/trace-context/). `parse` gives a context only for a header that keeps the
+//! written as Level 2 has them (https://www.w3.org/TR/trace-context-2/, whose sections are the numbers here);
+//! what Level 1 allows, it allows. `parse` gives a context only for a header that keeps the
 //! specification's form, so what a stranger sends is either a trace to join or nothing.
 const TraceContext = @This();
 const std = @import("std");
-const aegis = @import("aegis");
 const ids = @import("ids.zig");
 const shakedown = @import("shakedown");
 const expect = shakedown.expect;
@@ -14,7 +14,7 @@ trace: ids.TraceId,
 parent: ids.SpanId,
 /// Whether the caller may have recorded the trace (`sampled`, 3.2.2.5.1).
 sampled: bool,
-/// Whether the trace id's last 56 bits were drawn at random (`random-trace-id`, Level 2's 3.2.2.5.2).
+/// Whether the trace id's last 56 bits were drawn at random (`random-trace-id`, 3.2.2.5.2).
 random: bool = false,
 /// `tracestate`, what each tracing system keeps for itself, handed on as it came; empty when there was none or
 /// it was malformed. Borrowed from the header `parse` read.
@@ -24,14 +24,14 @@ state: []const u8 = "",
 /// dash between.
 pub const header_len = 2 + 1 + 32 + 1 + 16 + 1 + 2;
 
-/// `tracestate`'s most members (3.3.1.1).
+/// `tracestate`'s most members (3.3.2).
 pub const max_state_members = 32;
 
 const flag_sampled: u8 = 0x01;
 const flag_random: u8 = 0x02;
 
 /// The context of a request's headers, or null, which begins a new trace: with no `traceparent`, or one that is
-/// not of the form (4.3). A version above 00 is read by the parts 00 has, as 3.2.4 asks, and ff is none. The
+/// not of the form (4.1.2). A version above 00 is read by the parts 00 has, as 3.2.4 asks, and ff is none. The
 /// trace id and the parent id are lower-case hex and not zero. A `tracestate` that is malformed is left out and
 /// the trace kept. Several `tracestate` headers are one, joined with commas in their order, which is the
 /// caller's to do.
@@ -71,7 +71,7 @@ fn hex(comptime T: type, digits: *const [@bitSizeOf(T) / 4]u8) ?T {
     return value;
 }
 
-/// Whether `state` is a `tracestate` (3.3.1): at most 32 members between commas, blanks around them passed
+/// Whether `state` is a `tracestate` (3.3.2): at most 32 members between commas, blanks around them passed
 /// over and empty ones allowed, each a key and a value, no key twice.
 fn wellFormed(state: []const u8) bool {
     var keys: [max_state_members][]const u8 = undefined;
@@ -90,21 +90,18 @@ fn wellFormed(state: []const u8) bool {
     return true;
 }
 
-/// A key (3.3.1.3.1): up to 256 of `a` to `z`, digits, `_`, `-`, `*`, `/` and, for a system of many tenants, one
-/// `@`, from a letter or a digit.
+/// A key (3.3.2.2.1): up to 256 of `a` to `z`, digits, `_`, `-`, `*`, `/` and `@`, from a letter or a digit.
 fn isKey(key: []const u8) bool {
     if (key.len == 0 or key.len > 256) return false;
     if (!std.ascii.isLower(key[0]) and !std.ascii.isDigit(key[0])) return false;
-    var ats: usize = 0;
     for (key) |c| switch (c) {
-        'a'...'z', '0'...'9', '_', '-', '*', '/' => {},
-        '@' => ats += 1,
+        'a'...'z', '0'...'9', '_', '-', '*', '/', '@' => {},
         else => return false,
     };
-    return ats <= 1;
+    return true;
 }
 
-/// A value (3.3.1.3.2): up to 256 printable characters of ASCII but `,` and `=`, the last not a space.
+/// A value (3.3.2.2.2): up to 256 printable characters of ASCII but `,` and `=`, the last not a space.
 fn isValue(value: []const u8) bool {
     if (value.len == 0 or value.len > 256) return false;
     for (value) |c| if (c < 0x20 or c > 0x7e or c == ',' or c == '=') return false;
@@ -124,7 +121,7 @@ pub fn format(context: TraceContext, w: *std.Io.Writer) std.Io.Writer.Error!void
 
 const testing = std.testing;
 
-// The specification's own example (3.2.2.1).
+// The specification's own example (3.1).
 const example = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
 
 test "the specification's example, both ways" {
@@ -174,11 +171,11 @@ test "a later version is read by the parts version 00 has" {
 
 test "a malformed tracestate is left out and the trace kept" {
     const long: [257]u8 = @splat('a');
-    for ([_][]const u8{ "a", "a=", "=b", "A=b", "a=b\n", "a=b=c", "a=\u{e9}", "a@b@c=d", "a=1,a=2", "_a=b", &long ++ "=b", "a=" ++ &long, many(33) }) |state| {
+    for ([_][]const u8{ "a", "a=", "=b", "A=b", "a=b\n", "a=b=c", "a=\u{e9}", "@a=b", "a=1,a=2", "_a=b", &long ++ "=b", "a=" ++ &long, many(33) }) |state| {
         const context = parse(example, state).?;
         try testing.expectEqualStrings("", context.state);
     }
-    for ([_][]const u8{ "", "a=b", "1a=b , \t,c@d=e f", "a_-*/=!~", many(32), long[0..256] ++ "=" ++ long[0..256] }) |state| {
+    for ([_][]const u8{ "", "a=b", "1a=b , \t,c@d=e f", "a@b@c=d", "a_-*/=!~", many(32), long[0..256] ++ "=" ++ long[0..256] }) |state| {
         try testing.expectEqualStrings(state, parse(example, state).?.state);
     }
 }
