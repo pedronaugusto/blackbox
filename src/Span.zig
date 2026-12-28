@@ -15,6 +15,7 @@ const Level = @import("level.zig").Level;
 const ids = @import("ids.zig");
 const TraceContext = @import("TraceContext.zig");
 const Site = @import("Site.zig");
+const Record = @import("Record.zig");
 const encode = @import("encode.zig");
 const Core = @import("Core.zig");
 const lowest_floor = @import("options.zig").lowest_floor;
@@ -48,6 +49,11 @@ state: []const u8,
 start: almanac.Timestamp,
 /// When it began, by the monotonic clock: its duration's start.
 started: Monotonic,
+/// What part it plays in a call between services: `span.kind = .client;` before it ends. An exporter writes it;
+/// a line does not.
+kind: Record.Ended.Kind = .internal,
+/// How it went, `fail` setting it to `.err`. An exporter writes it; a line does not.
+status: Record.Ended.Status = .unset,
 fields: [field_bytes]u8 = undefined,
 used: usize = 0,
 /// How many of `used` and `count` are the bound fields, which its records and its children have too.
@@ -117,6 +123,12 @@ fn boundFields(span: *const Span) encode.Prefix {
 pub fn record(span: *Span, fields: anytype) void {
     if (span.site == null or span.ended) return;
     span.add(fields, field_bytes - end_bytes);
+}
+
+/// Says that what the span is of failed: its status is `.err`, and the error a field, `error=Refused`.
+pub fn fail(span: *Span, failure: anyerror) void {
+    span.status = .err;
+    span.record(.{ .@"error" = failure });
 }
 
 fn add(span: *Span, fields: anytype, limit: usize) void {
@@ -235,8 +247,9 @@ pub fn end(span: *Span, io: Io) void {
     if (!span.target.of().admits(site.level, span.scope)) return;
     const protection = io.swapCancelProtection(.blocked);
     defer _ = io.swapCancelProtection(protection);
-    const took = span.started.saturatingDurationTo(monotonic(io));
-    span.add(.{ .duration = if (took.compare(.fromRaw(0)) == .lt) Duration.fromRaw(0) else took }, field_bytes);
+    const passed = span.started.saturatingDurationTo(monotonic(io));
+    const took = if (passed.isPositive()) passed else Duration.fromRaw(0);
+    span.add(.{ .duration = took }, field_bytes);
     if (span.parent) |parent| {
         var digits: [id_digits]u8 = undefined;
         var w: Io.Writer = .fixed(&digits);
@@ -246,10 +259,11 @@ pub fn end(span: *Span, io: Io) void {
         span.add(.{ .parent = w.buffered() }, field_bytes);
     }
     const raw: Core.Raw = .{
-        .head = .{ .site = site, .at = span.start, .trace = span.trace_id, .span = span.id, .sampled = span.sampled, .scope = span.scope },
+        .head = .{ .site = site, .at = span.start, .trace = span.trace_id, .span = span.id, .sampled = span.sampled, .ended = true, .scope = span.scope },
         .payload = span.fields[0..span.used],
         .count = span.count,
         .cut = span.cut,
+        .ended = .{ .took = took.convertClamped(.nanosecond, u64, .exact), .parent = span.parent, .kind = span.kind, .status = span.status },
     };
     Core.deliver(span.target, io, &raw);
 }

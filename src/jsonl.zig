@@ -154,11 +154,11 @@ pub fn render(w: *Io.Writer, record: *const Record, options: JsonlSink.Options) 
     }
     if (names.scope) |name| {
         try object.member(name, "");
-        try string(w, record.scope);
+        try writeString(w, record.scope);
     }
     if (names.msg) |name| {
         try object.member(name, "");
-        try text(w, record.message());
+        try writeText(w, record.message());
     }
     var it = record.fields();
     var index: usize = 0;
@@ -169,9 +169,9 @@ pub fn render(w: *Io.Writer, record: *const Record, options: JsonlSink.Options) 
     if (record.site.source) |source| if (names.source) |name| {
         try object.member(name, "");
         try w.writeAll("{\"function\":");
-        try string(w, source.fn_name);
+        try writeString(w, source.fn_name);
         try w.writeAll(",\"file\":");
-        try string(w, source.file);
+        try writeString(w, source.file);
         try w.print(",\"line\":{d}}}", .{source.line});
     };
     if (record.trace) |trace| if (names.trace) |name| {
@@ -236,17 +236,10 @@ fn value(w: *Io.Writer, v: blackbox.Value) Io.Writer.Error!void {
     switch (v) {
         .int => |n| try w.print("{d}", .{n}),
         .uint => |n| try w.print("{d}", .{n}),
-        .float => |f| {
-            if (std.math.isNan(f)) return w.writeAll("\"NaN\"");
-            if (std.math.isInf(f)) return w.writeAll(if (f > 0) "\"Infinity\"" else "\"-Infinity\"");
-            strand.json.write(w, f, .{}) catch |err| switch (err) {
-                error.WriteFailed => return error.WriteFailed,
-                else => aegis.assert.never("blackbox: strand spells every finite float"),
-            };
-        },
+        .float => |f| try writeFloat(w, f),
         .bool => |b| try w.writeAll(if (b) "true" else "false"),
         .null => try w.writeAll("null"),
-        .text => |t| try text(w, t),
+        .text => |t| try writeText(w, t),
         // A struct's names differ from each other already.
         .object => |object| {
             try w.writeByte('{');
@@ -254,7 +247,7 @@ fn value(w: *Io.Writer, v: blackbox.Value) Io.Writer.Error!void {
             var first = true;
             while (it.next()) |member| : (first = false) {
                 if (!first) try w.writeByte(',');
-                try string(w, member.name);
+                try writeString(w, member.name);
                 try w.writeByte(':');
                 try value(w, member.value);
             }
@@ -275,9 +268,19 @@ fn value(w: *Io.Writer, v: blackbox.Value) Io.Writer.Error!void {
     }
 }
 
+/// A float as a JSON number, or as the string `NaN`, `Infinity` or `-Infinity`, which JSON has no number for.
+pub fn writeFloat(w: *Io.Writer, f: f64) Io.Writer.Error!void {
+    if (std.math.isNan(f)) return w.writeAll("\"NaN\"");
+    if (std.math.isInf(f)) return w.writeAll(if (f > 0) "\"Infinity\"" else "\"-Infinity\"");
+    strand.json.write(w, f, .{}) catch |err| switch (err) {
+        error.WriteFailed => return error.WriteFailed,
+        else => aegis.assert.never("blackbox: strand spells every finite float"),
+    };
+}
+
 /// A text as one JSON string, one that was cut ending in `…`.
-fn text(w: *Io.Writer, t: blackbox.Text) Io.Writer.Error!void {
-    return if (t.cut) stringThen(w, t.bytes, "…") else string(w, t.bytes);
+pub fn writeText(w: *Io.Writer, t: blackbox.Text) Io.Writer.Error!void {
+    return if (t.cut) stringThen(w, t.bytes, "…") else writeString(w, t.bytes);
 }
 
 /// `bytes` and `ending`, which needs no escape, as one JSON string: the content as strand escapes it,
@@ -297,7 +300,7 @@ fn stringThen(w: *Io.Writer, bytes: []const u8, ending: []const u8) Io.Writer.Er
 }
 
 /// `bytes` as one JSON string, each byte that is not UTF-8 as U+FFFD.
-fn string(w: *Io.Writer, bytes: []const u8) Io.Writer.Error!void {
+pub fn writeString(w: *Io.Writer, bytes: []const u8) Io.Writer.Error!void {
     return stringThen(w, bytes, "");
 }
 

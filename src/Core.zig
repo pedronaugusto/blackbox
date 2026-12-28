@@ -384,13 +384,15 @@ pub const Raw = struct {
     payload: []const u8,
     count: u16,
     cut: bool,
+    ended: Record.Ended,
 
     pub fn len(r: *const Raw) usize {
-        return Record.header_bytes + r.payload.len;
+        return Record.header_bytes + r.payload.len + Record.ended_bytes;
     }
 
     pub fn write(r: *const Raw, dest: []u8) struct { used: usize, cut: bool } {
         @memcpy(dest[Record.header_bytes..][0..r.payload.len], r.payload);
+        Record.writeEnded(dest[Record.header_bytes + r.payload.len ..][0..Record.ended_bytes], r.ended);
         Record.writeHeader(dest[0..Record.header_bytes], r.head, r.len(), r.count);
         return .{ .used = r.len(), .cut = r.cut };
     }
