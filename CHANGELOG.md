@@ -8,12 +8,14 @@ All notable changes to blackbox are documented here. The format follows
 ### Breaking
 
 - `blackbox.Logger.Options` has one more field with a default, `max_scope_levels`; `blackbox.Logger.core` holds a gate and filters in place of its `level`.
+- `blackbox.Span.begin` takes a `Span.Start`, then the bound fields and the span's own, in place of eight arguments; `blackbox.Scoped(scope)` and `blackbox.Span` have fields more. A program that opens its spans through a scope's `span` changes nothing.
 
 ### Added
 
 - `Logger.setLevels` changes the levels written, by scope, while the program logs; `Logger.setSinkLevels` does so for one sink. No call takes a lock or writes an atomic for it, and one that is off costs what it did.
 - `blackbox.Levels`: a level for every scope and others for some, `off` among them. `Levels.parse` reads one from text, `info,http=debug,db=off`, and names the part it refuses; `{f}` writes it back.
 - `enabled` on a scope's calls and on a span: whether a record at a level would be written now.
+- `with(fields)` on a scope's calls: the same calls with those fields first in every record and in every span begun from them. `Scoped(.http).With(Fields)` names the type.
 - `at(@src())` on a scope's calls and on a span: the record carries the call's file, line and function (`Site.source`), written by the text sink as `source=src/main.zig:42` and by the JSON Lines sink as `slog` writes `source`.
 - `Level.parse` reads a level's name.
 

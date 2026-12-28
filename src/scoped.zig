@@ -4,6 +4,7 @@ const Io = std.Io;
 const Core = @import("Core.zig");
 const Level = @import("level.zig").Level;
 const Site = @import("Site.zig");
+const encode = @import("encode.zig");
 const Span = @import("Span.zig");
 const options = @import("options.zig");
 
@@ -11,21 +12,40 @@ const options = @import("options.zig");
 /// the producer it is made from. A level below the scope's compile-time floor
 /// compiles to nothing.
 pub fn Scoped(comptime scope: @EnumLiteral()) type {
-    return Calls(scope, null);
+    return Calls(scope, null, void);
 }
 
-/// `Scoped` with a place in the source, which `at` gives.
-fn Calls(comptime scope: @EnumLiteral(), comptime source: ?std.lang.SourceLocation) type {
+/// `Scoped` with a place in the source, which `at` gives, and fields bound to it, which `with` gives.
+fn Calls(comptime scope: @EnumLiteral(), comptime source: ?std.lang.SourceLocation, comptime Bound: type) type {
     return struct {
         target: Core.Target,
+        /// The fields every record has first, as the caller gave them.
+        bound: Bound,
 
         const floor = options.floor(scope);
 
         /// These calls with the place they are made from: `log.at(@src()).info(io, "answered", .{})`. The
         /// record's site holds it (`Site.source`), so it costs the call nothing, and each sink writes the
         /// file and the line. Zig gives a function its caller's place only where the caller writes `@src()`.
-        pub fn at(s: @This(), comptime place: std.lang.SourceLocation) Calls(scope, place) {
-            return .{ .target = s.target };
+        pub fn at(s: @This(), comptime place: std.lang.SourceLocation) Calls(scope, place, Bound) {
+            return .{ .target = s.target, .bound = s.bound };
+        }
+
+        /// The type `with` returns for fields of type `Fields`, for a program that keeps one in a struct.
+        pub fn With(comptime Fields: type) type {
+            return Calls(scope, source, if (Bound == void) Fields else encode.Joined(Bound, Fields));
+        }
+
+        /// These calls with `fields` before each record's own, after any bound before them:
+        /// `const log = logger.scoped(.http).with(.{ .request = id });`.
+        ///
+        /// The value returned holds `fields` as they are given: numbers and arrays by value, a slice or a
+        /// pointer as such. What those point at is the caller's, and stays until the last use of the
+        /// value; it is read anew for each record, and only for one that is written. A span begun from the
+        /// value copies the fields' text, and borrows nothing once it is begun.
+        pub fn with(s: @This(), fields: anytype) With(@TypeOf(fields)) {
+            comptime encode.refuseSecrets(@TypeOf(fields), "fields");
+            return .{ .target = s.target, .bound = if (Bound == void) fields else encode.join(s.bound, fields) };
         }
 
         pub fn trace(s: @This(), io: Io, comptime message: []const u8, fields: anytype) void {
@@ -56,14 +76,14 @@ fn Calls(comptime scope: @EnumLiteral(), comptime source: ?std.lang.SourceLocati
         /// through `std.log` routed there.
         pub fn log(s: @This(), io: Io, comptime level: Level, comptime message: []const u8, fields: anytype) void {
             if (comptime !level.passes(floor)) return;
-            Core.emit(s.target, io, Site.located(level, scope, message, source), .{}, fields);
+            Core.emit(s.target, io, Site.located(level, scope, message, source), .{}, if (Bound == void) fields else encode.join(s.bound, fields));
         }
 
         /// A span: written with its duration when it ends. Below the scope's floor it still carries
         /// ids, and writes nothing.
         pub fn span(s: @This(), io: Io, comptime level: Level, comptime name: []const u8, fields: anytype) Span {
             const site: ?*const Site = comptime if (level.passes(floor)) Site.located(level, scope, name, source) else null;
-            return Span.begin(s.target, io, level, @tagName(scope), floor, site, null, null, fields);
+            return Span.begin(s.target, io, .{ .level = level, .scope = @tagName(scope), .floor = floor, .site = site }, if (Bound == void) .{} else s.bound, fields);
         }
     };
 }

@@ -71,7 +71,7 @@ pub fn stop(logger: *Logger, io: Io) void {
 
 /// The calls of one scope.
 pub fn scoped(logger: *Logger, comptime scope: @EnumLiteral()) scoped_.Scoped(scope) {
-    return .{ .target = .{ .core = &logger.core } };
+    return .{ .target = .{ .core = &logger.core }, .bound = {} };
 }
 
 /// The lowest level written from now on, in every scope: `setLevels` with no scope apart.

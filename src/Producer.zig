@@ -10,7 +10,7 @@ ring: *Core.Ring,
 
 /// The calls of one scope, through this producer's ring.
 pub fn scoped(p: Producer, comptime scope: @EnumLiteral()) scoped_.Scoped(scope) {
-    return .{ .target = .{ .ring = p.ring } };
+    return .{ .target = .{ .ring = p.ring }, .bound = {} };
 }
 
 /// Gives the ring back: what is queued is rendered, its records among it, and the ring freed when this

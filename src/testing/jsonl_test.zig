@@ -82,6 +82,66 @@ test "jsonl: a call's place as slog writes one, and a field named source beside 
     try testing.expectEqualStrings("replica", parsed.value.object.get("source").?.string);
 }
 
+test "jsonl: fields bound to a logger come first in its records, its spans' and its producers'" {
+    const io = testing.io;
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    var sink: JsonlSink = .init(&out.writer, .{});
+    var logger: blackbox.Logger = try .init(testing.allocator, &.{&sink.sink}, .{});
+    defer logger.deinit(io);
+    var tenant = [_]u8{ 'a', 'b' };
+    const request = logger.scoped(.http).with(.{ .request = 7, .tenant = @as([]const u8, &tenant) });
+    request.info(io, "one", .{ .n = 1 });
+    // Borrowed: read as each record is made.
+    tenant[0] = 'x';
+    const user = request.with(.{ .user = true });
+    user.info(io, "two", .{ .request = 8 });
+    var span = user.span(io, .info, "work", .{ .tenant = "own" });
+    // The span has its copy.
+    tenant[0] = 'z';
+    span.info(io, "three", .{ .n = 3 });
+    var child = span.child(io, "part", .{});
+    child.end(io);
+    span.end(io);
+    var lines = std.mem.splitScalar(u8, out.written(), '\n');
+    for ([_][]const u8{
+        "\"msg\":\"one\",\"request\":7,\"tenant\":\"ab\",\"n\":1}",
+        "\"msg\":\"two\",\"request\":7,\"tenant\":\"xb\",\"user\":true,\"request_2\":8}",
+        "\"msg\":\"three\",\"request\":7,\"tenant\":\"xb\",\"user\":true,\"n\":3,\"trace\":",
+        "\"msg\":\"part\",\"request\":7,\"tenant\":\"xb\",\"user\":true,\"duration\":",
+        "\"msg\":\"work\",\"request\":7,\"tenant\":\"xb\",\"user\":true,\"tenant_2\":\"own\",\"duration\":",
+    }) |expected| {
+        const line = lines.next().?;
+        const from = std.mem.find(u8, line, "\"msg\"").?;
+        try testing.expect(std.mem.startsWith(u8, line[from..], expected));
+    }
+    const producer = try logger.producer(io, testing.allocator, .literal("4KiB"));
+    defer producer.release(io);
+    // A type a program can name, to keep one in a struct.
+    const Worker = struct { worker: u32 };
+    const Kept = struct { log: blackbox.Scoped(.http).With(Worker) };
+    const kept: Kept = .{ .log = producer.scoped(.http).with(Worker{ .worker = 2 }) };
+    kept.log.info(io, "kept", .{});
+    try testing.expect(std.mem.find(u8, out.written(), "\"msg\":\"kept\",\"worker\":2}") != null);
+}
+
+test "jsonl: bound fields past a span's buffer are cut in its records, which count as cut" {
+    const io = testing.io;
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    var sink: JsonlSink = .init(&out.writer, .{});
+    var logger: blackbox.Logger = try .init(testing.allocator, &.{&sink.sink}, .{});
+    defer logger.deinit(io);
+    const long: [blackbox.Span.field_bytes]u8 = @splat('x');
+    const log = logger.scoped(.http).with(.{ .id = 1, .long = &long });
+    log.info(io, "whole", .{});
+    try expect.equal(@as(u64, 0), logger.status().cut.raw());
+    var span = log.span(io, .info, "work", .{});
+    span.info(io, "in it", .{ .n = 1 });
+    span.end(io);
+    try expect.equal(@as(u64, 2), logger.status().cut.raw());
+}
+
 test "jsonl: every level by slog's name, TRACE below them, whatever the build's floor" {
     inline for (.{
         .{ blackbox.Level.trace, "TRACE" }, .{ blackbox.Level.debug, "DEBUG" }, .{ blackbox.Level.info, "INFO" },

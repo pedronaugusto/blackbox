@@ -6,6 +6,9 @@
 //! out the fields that no longer fit even so, so a record's size is known before it is written into
 //! a queue and is never past the limit.
 //!
+//! A call's fields may come in parts: those bound to its logger, or a span's, encoded already, then its own.
+//! They are one encoding, measured and cut together.
+//!
 //! A secret is refused at compile time: aegis's `Secret(T)`, `SecretBytes`, and any type holding
 //! one, named by the field's path.
 const std = @import("std");
@@ -132,13 +135,48 @@ fn Container(comptime T: type) ?type {
     };
 }
 
+/// Fields encoded before: a span's bound ones, given to each of its records. They go in together or not at all.
+pub const Prefix = struct {
+    bytes: []const u8 = "",
+    count: u16 = 0,
+    /// Whether they were cut as they were encoded.
+    cut: bool = false,
+};
+
+/// Two parts of one record's fields, `first`'s before `second`'s. Each is a struct of fields, a `Prefix`, or
+/// two parts itself.
+pub fn Joined(comptime First: type, comptime Second: type) type {
+    return struct {
+        first: First,
+        second: Second,
+
+        const blackbox_joined = true;
+    };
+}
+
+/// `first`'s fields and then `second`'s, as one call's.
+pub inline fn join(first: anytype, second: anytype) Joined(@TypeOf(first), @TypeOf(second)) {
+    return .{ .first = first, .second = second };
+}
+
+fn isJoined(comptime Fields: type) bool {
+    return @typeInfo(Fields) == .@"struct" and @hasDecl(Fields, "blackbox_joined");
+}
+
+/// How many places `Fields` takes in a `Measure`: one a field, and one for a prefix whole.
+fn places(comptime Fields: type) usize {
+    if (Fields == Prefix) return 1;
+    if (isJoined(Fields)) return places(@FieldType(Fields, "first")) + places(@FieldType(Fields, "second"));
+    return @typeInfo(Fields).@"struct".field_names.len;
+}
+
 /// The full lengths of a call's texts, and the bytes of everything else.
 pub fn Measure(comptime Fields: type) type {
-    const count = @typeInfo(Fields).@"struct".field_names.len;
+    const count = places(Fields);
     return struct {
         /// Every byte that is not a text's own bytes.
         fixed: usize = 0,
-        /// Each field's share of `fixed`.
+        /// Each field's share of `fixed`, or a prefix's whole.
         shares: [count]usize = @splat(0),
         /// Each field's text length in full; zero for a field that is no text.
         texts: [count]usize = @splat(0),
@@ -173,21 +211,34 @@ pub fn Measure(comptime Fields: type) type {
 
 /// The bytes each field of `fields` takes, its texts in full.
 pub fn measure(fields: anytype) Measure(@TypeOf(fields)) {
-    const Fields = @TypeOf(fields);
-    comptime refuseSecrets(Fields, "fields");
-    var m: Measure(Fields) = .{};
-    inline for (@typeInfo(Fields).@"struct".field_names, 0..) |name, i| {
-        const v = normal(@field(fields, name));
-        m.shares[i] = name_bytes + switch (valueBytes(v)) {
-            .fixed => |n| n,
-            .text => |n| blk: {
-                m.texts[i] = n;
-                break :blk text_header;
-            },
-        };
-        m.fixed += m.shares[i];
-    }
+    var m: Measure(@TypeOf(fields)) = .{};
+    measurePart(&m, 0, fields);
     return m;
+}
+
+/// Measures one part, whose places in `m` start at `start`.
+fn measurePart(m: anytype, comptime start: usize, part: anytype) void {
+    const Part = @TypeOf(part);
+    if (comptime Part == Prefix) {
+        m.shares[start] = part.bytes.len;
+        m.fixed += part.bytes.len;
+    } else if (comptime isJoined(Part)) {
+        measurePart(m, start, part.first);
+        measurePart(m, comptime start + places(@FieldType(Part, "first")), part.second);
+    } else {
+        comptime refuseSecrets(Part, "fields");
+        inline for (@typeInfo(Part).@"struct".field_names, start..) |name, i| {
+            const v = normal(@field(part, name));
+            m.shares[i] = name_bytes + switch (valueBytes(v)) {
+                .fixed => |n| n,
+                .text => |n| blk: {
+                    m.texts[i] = n;
+                    break :blk text_header;
+                },
+            };
+            m.fixed += m.shares[i];
+        }
+    }
 }
 
 const Bytes = union(enum) { fixed: usize, text: usize };
@@ -259,17 +310,42 @@ pub const Put = struct {
 /// past `limit` and leaving out the fields past those `m.kept(limit)` keeps.
 pub fn put(dest: []u8, fields: anytype, m: *const Measure(@TypeOf(fields)), limit: usize) Put {
     const k = m.kept(limit);
-    var at: usize = 0;
-    var room = limit - k.fixed;
-    var cut = k.count < m.texts.len;
-    inline for (@typeInfo(@TypeOf(fields)).@"struct".field_names, 0..) |name, i| if (i < k.count) {
-        const allot = @min(m.texts[i], room);
-        room -= allot;
-        const r = putField(dest[at..], name, normal(@field(fields, name)), allot);
-        at += r.used;
-        cut = cut or r.cut;
-    };
-    return .{ .used = at, .count = k.count, .cut = cut };
+    var writing: Writing = .{ .kept = k.count, .room = limit - k.fixed, .put = .{ .used = 0, .count = 0, .cut = k.count < m.texts.len } };
+    putPart(dest, &writing, 0, fields, m);
+    return writing.put;
+}
+
+/// A `put` as it goes.
+const Writing = struct {
+    /// The places written, the leading ones.
+    kept: u16,
+    /// Bytes left for texts.
+    room: usize,
+    put: Put,
+};
+
+/// Writes one part, whose places in `m` start at `start`.
+fn putPart(dest: []u8, writing: *Writing, comptime start: usize, part: anytype, m: anytype) void {
+    const Part = @TypeOf(part);
+    if (comptime Part == Prefix) {
+        if (start >= writing.kept) return;
+        @memcpy(dest[writing.put.used..][0..part.bytes.len], part.bytes);
+        writing.put.used += part.bytes.len;
+        writing.put.count += part.count;
+        writing.put.cut = writing.put.cut or part.cut;
+    } else if (comptime isJoined(Part)) {
+        putPart(dest, writing, start, part.first, m);
+        putPart(dest, writing, comptime start + places(@FieldType(Part, "first")), part.second, m);
+    } else {
+        inline for (@typeInfo(Part).@"struct".field_names, start..) |name, i| if (i < writing.kept) {
+            const allot = @min(m.texts[i], writing.room);
+            writing.room -= allot;
+            const r = putField(dest[writing.put.used..], name, normal(@field(part, name)), allot);
+            writing.put.used += r.used;
+            writing.put.count += 1;
+            writing.put.cut = writing.put.cut or r.cut;
+        };
+    }
 }
 
 const Written = struct { used: usize, cut: bool };
@@ -536,6 +612,26 @@ test "fields that do not fit the limit are left out, and the rest marked cut" {
         try expect.equal(limit >= m.fixed, r.count == 4);
     }
     try expect.equal(@as(u16, 1), put(&buffer, fields, &m, m.shares[0] + m.shares[1] - 1).count);
+}
+
+test "parts are one encoding, a prefix kept whole or left out" {
+    var before: [64]u8 = undefined;
+    const bound = .{ .request = @as(u64, 7), .tenant = "acme" };
+    const bm = measure(bound);
+    const bp = put(&before, bound, &bm, before.len);
+    const prefix: Prefix = .{ .bytes = before[0..bp.used], .count = bp.count };
+    const own = .{ .status = @as(u64, 200) };
+    var buffer: [256]u8 = undefined;
+    const whole_ = join(join(prefix, .{ .n = true }), own);
+    const m = measure(whole_);
+    var it = roundTrip(whole_, 256, &buffer);
+    for ([_][]const u8{ "request", "tenant", "n", "status" }) |name| try testing.expectEqualStrings(name, it.next().?.name);
+    try expect.equal(@as(?Field, null), it.next());
+    // One byte short of the last field, then of the prefix.
+    try expect.equal(@as(u16, 3), put(&buffer, whole_, &m, m.fixed - 1).count);
+    const none = put(&buffer, whole_, &m, prefix.bytes.len - 1);
+    try expect.equal(@as(u16, 0), none.count);
+    try testing.expect(none.cut);
 }
 
 test "an instant of the wall clock is written as RFC 3339" {

@@ -3,8 +3,8 @@
 //! once, when it ends, with its duration on the monotonic clock. Records logged through it carry its
 //! trace and span ids.
 //!
-//! Its fields, those given at its start and those `record` adds, are encoded into its own inline
-//! buffer, part of the `Span` value; past the buffer texts are cut, fields that do not fit even so are
+//! Its fields, those bound to the logger it is begun from, those given at its start and those `record` adds,
+//! are encoded into its own inline buffer, part of the `Span` value; past the buffer texts are cut, fields that do not fit even so are
 //! left out, and the record counts as cut. Nothing allocates.
 const Span = @This();
 const std = @import("std");
@@ -42,6 +42,10 @@ start: almanac.Timestamp,
 started: Monotonic,
 fields: [field_bytes]u8 = undefined,
 used: usize = 0,
+/// How many of `used` and `count` are the bound fields, which its records and its children have too.
+bound_used: usize = 0,
+bound_count: u16 = 0,
+bound_cut: bool = false,
 count: u16 = 0,
 cut: bool = false,
 ended: bool = false,
@@ -55,21 +59,43 @@ fn monotonic(io: Io) Monotonic {
     return Monotonic.fromTimestamp(Io.Clock.awake.now(io), .exact);
 }
 
-pub fn begin(target: Core.Target, io: Io, level: Level, scope: []const u8, floor: Level, site: ?*const Site, trace_id: ?ids.TraceId, parent: ?ids.SpanId, fields: anytype) Span {
+/// What a span begins with, beside its fields.
+pub const Start = struct {
+    level: Level,
+    scope: []const u8,
+    floor: Level,
+    site: ?*const Site,
+    /// The trace it joins; null begins one.
+    trace_id: ?ids.TraceId = null,
+    parent: ?ids.SpanId = null,
+};
+
+/// A span with the fields `bound`, which its records and its children have too, and then `fields`.
+pub fn begin(target: Core.Target, io: Io, from: Start, bound: anytype, fields: anytype) Span {
     var span: Span = .{
         .target = target,
-        .level = level,
-        .scope = scope,
-        .floor = floor,
-        .site = site,
-        .trace_id = trace_id orelse ids.newTrace(io),
+        .level = from.level,
+        .scope = from.scope,
+        .floor = from.floor,
+        .site = from.site,
+        .trace_id = from.trace_id orelse ids.newTrace(io),
         .id = ids.newSpan(io),
-        .parent = parent,
+        .parent = from.parent,
         .start = almanac.now(io),
         .started = monotonic(io),
     };
+    // Encoded for a span that writes nothing as well: a record logged through it may.
+    span.add(bound, field_bytes - end_bytes);
+    span.bound_used = span.used;
+    span.bound_count = span.count;
+    span.bound_cut = span.cut;
     span.record(fields);
     return span;
+}
+
+/// The bound fields as they were encoded, borrowed from the span.
+fn boundFields(span: *const Span) encode.Prefix {
+    return .{ .bytes = span.fields[0..span.bound_used], .count = span.bound_count, .cut = span.bound_cut };
 }
 
 /// Adds fields known only later, written with the span when it ends.
@@ -95,7 +121,14 @@ fn childAt(span: *const Span, io: Io, comptime name: []const u8, comptime source
     const site: ?*const Site = if (span.site == null) null else switch (span.level) {
         inline else => |level| Site.located(level, .span, name, source),
     };
-    return begin(span.target, io, span.level, span.scope, span.floor, site, span.trace_id, span.id, fields);
+    return begin(span.target, io, .{
+        .level = span.level,
+        .scope = span.scope,
+        .floor = span.floor,
+        .site = site,
+        .trace_id = span.trace_id,
+        .parent = span.id,
+    }, span.boundFields(), fields);
 }
 
 pub fn trace(span: *const Span, io: Io, comptime message: []const u8, fields: anytype) void {
@@ -129,7 +162,7 @@ pub fn log(span: *const Span, io: Io, comptime level: Level, comptime message: [
 fn logAt(span: *const Span, io: Io, comptime level: Level, comptime message: []const u8, comptime source: ?std.lang.SourceLocation, fields: anytype) void {
     if (comptime !level.passes(lowest_floor)) return;
     if (!level.passes(span.floor)) return;
-    Core.emit(span.target, io, Site.located(level, .span, message, source), .{ .trace = span.trace_id, .span = span.id, .scope = span.scope }, fields);
+    Core.emit(span.target, io, Site.located(level, .span, message, source), .{ .trace = span.trace_id, .span = span.id, .scope = span.scope }, encode.join(span.boundFields(), fields));
 }
 
 /// The span's calls with the place they are made from, as a scope's `at` gives it:

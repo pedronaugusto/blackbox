@@ -77,6 +77,16 @@ const log = logger.scoped(.http);
 if (log.enabled(.debug)) log.debug(io, "headers", .{ .bytes = 512 });
 ```
 
+Fields bound to a logger come first in every record made through it, and in the spans begun from it. It is a
+value that holds them as they were given: a text among them is borrowed until its last use, and nothing is
+encoded for a call whose level is off:
+
+```zig
+const request = logger.scoped(.http).with(.{ .request = id, .tenant = tenant });
+request.info(io, "read", .{ .bytes = 512 });
+request.warn(io, "slow", .{ .took_ms = 900 });
+```
+
 A call's file and line, where the program gives them. They are part of what the compiler makes for the call,
 so a record costs no more for them:
 

@@ -61,8 +61,11 @@ fn levels(gpa: std.mem.Allocator, io: std.Io) !void {
     if (log.enabled(.debug)) log.debug(io, "headers", .{ .bytes = 512 });
     log.at(@src()).warn(io, "slow", .{ .took_ms = 900 });
     logger.scoped(.db).err(io, "hidden", .{});
-    if (std.mem.count(u8, out.written(), "\n") != 1) return error.Lines;
-    if (std.mem.count(u8, all.written(), "\n") != 2) return error.Lines;
+    const request = log.with(.{ .request = 7, .tenant = "acme" });
+    request.warn(io, "slow", .{ .took_ms = 900 });
+    if (std.mem.find(u8, out.written(), "http: slow request=7 tenant=acme took_ms=900") == null) return error.Lines;
+    if (std.mem.count(u8, out.written(), "\n") != 2) return error.Lines;
+    if (std.mem.count(u8, all.written(), "\n") != 3) return error.Lines;
 }
 
 fn queued(gpa: std.mem.Allocator, io: std.Io) !void {
