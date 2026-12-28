@@ -40,7 +40,8 @@ const Asked = enum(u8) { no, yes };
 /// Where a file cannot be renamed, or a new one made, the sink goes on in the one it has and tries again later:
 /// `rotationFailure` says why. A device or a pipe is never rotated.
 pub const Rotation = struct {
-    /// The most bytes a file takes, past which it goes only for a record longer than this.
+    /// The most bytes a file takes, past which it goes only for a record longer than this, or than the sink's
+    /// buffer, whose parts stay in one file.
     size: ?aegis.units.Bytes(u64) = null,
     /// How long a file takes records for: periods are counted from 1970-01-01 in UTC, so `24h` ends one at
     /// midnight UTC. It is a record's own time that ends a period, so a program that logs nothing rotates
@@ -194,13 +195,17 @@ const Found = struct {
     /// Whether it held something.
     joins: bool,
 
-    fn at(io: Io, dir: Io.Dir, path: []const u8) OpenError!Found {
+    /// One that rotates is opened to be read as well, empty or not:
+    /// Windows says which file a handle has open only to one that may read its attributes.
+    fn at(io: Io, dir: Io.Dir, path: []const u8, rotates: bool) OpenError!Found {
         const file = try dir.createFile(io, path, .{ .truncate = false });
         errdefer file.close(io);
         const joins = try file.length(io) != 0;
-        if (joins) if (try openReadable(io, dir, path)) |readable| {
+        if (joins or rotates) if (try openReadable(io, dir, path)) |readable| {
+            errdefer readable.close(io);
+            const held = joins or try readable.length(io) != 0;
             file.close(io);
-            return .{ .file = readable, .joins = true };
+            return .{ .file = readable, .joins = held };
         };
         return .{ .file = file, .joins = joins };
     }
@@ -208,7 +213,7 @@ const Found = struct {
 
 /// The file at `path`, created if it is not there, owned, with a writer that appends to it.
 fn append(io: Io, dir: Io.Dir, path: []const u8, buffer: []u8, rotation: ?Rotation) OpenError!Opened {
-    const found = try Found.at(io, dir, path);
+    const found = try Found.at(io, dir, path, rotation != null);
     errdefer found.file.close(io);
     var w = found.file.writer(io, buffer);
     try w.seekToUnbuffered(try found.file.length(io));
@@ -402,7 +407,7 @@ fn turn(o: *Opened, size: usize, locked: *bool) Io.Writer.Error!void {
                 t.failure = err;
             };
         }
-        const found = Found.at(io, t.dir.get(), t.path) catch |err| return t.failed(err);
+        const found = Found.at(io, t.dir.get(), t.path, true) catch |err| return t.failed(err);
         const stat = found.file.stat(io) catch |err| {
             found.file.close(io);
             return t.failed(err);
