@@ -60,6 +60,19 @@ span.end(io);
 ```
 <!-- END GENERATED -->
 
+A span joins the trace of the service that called, over W3C Trace Context's headers. A header that is missing
+or malformed begins a new trace:
+
+```zig
+var span = log.spanUnder(io, .info, "request", .parse(traceparent, tracestate), .{});
+defer span.end(io);
+
+// For a request made within it: `traceparent`, and `tracestate` where it is not empty.
+var header: [blackbox.TraceContext.header_len]u8 = undefined;
+const outgoing = span.context();
+const traceparent_out = try std.mem.print(&header, "{f}", .{outgoing});
+```
+
 Levels by scope and by sink, changed at any time by any task: no call waits for a change, and one that is
 off costs a load and a branch. `parse` reads them from text, and names the part it refuses:
 
@@ -252,8 +265,7 @@ logger (`Logger.sinkStatus`). The sink's two are read while nothing logs to it; 
 
 ## Scope
 
-- It carries trace and span ids in W3C Trace Context's shapes, and neither reads nor writes a
-  `traceparent` header, nor exports OTLP.
+- It reads and writes the headers of W3C Trace Context, and no other tracing system's.
 - It keeps no metrics: a count or a timing is a field of a record.
 - It neither samples nor limits rates: levels and scopes filter.
 - It compresses no old file and sends none away.

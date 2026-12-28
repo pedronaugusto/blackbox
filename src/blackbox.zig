@@ -6,6 +6,7 @@ pub const Level = @import("level.zig").Level;
 pub const Levels = @import("Levels.zig");
 pub const TraceId = @import("ids.zig").TraceId;
 pub const SpanId = @import("ids.zig").SpanId;
+pub const TraceContext = @import("TraceContext.zig");
 pub const Logger = @import("Logger.zig");
 pub const Scoped = @import("scoped.zig").Scoped;
 pub const Producer = @import("Producer.zig");
@@ -43,6 +44,7 @@ test {
     _ = @import("Filter.zig");
     _ = @import("options.zig");
     _ = @import("ids.zig");
+    _ = @import("TraceContext.zig");
     _ = @import("Site.zig");
     _ = @import("encode.zig");
     _ = @import("Record.zig");

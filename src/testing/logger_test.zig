@@ -247,6 +247,36 @@ test "logger: a span with more fields than its buffer holds keeps the first ones
     try expect.equal(@as(u64, 1), logger.status().cut.raw());
 }
 
+test "logger: a span joins the trace of the context it is given, and hands it on" {
+    const io = testing.io;
+    var a: Collect = .init(testing.allocator);
+    defer a.deinit();
+    var logger: Logger = try .init(testing.allocator, &.{&a.sink}, .{});
+    defer logger.deinit(io);
+    const log = logger.scoped(.http);
+    const header = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-00";
+    var span = log.spanUnder(io, .info, "request", .parse(header, "a=b"), .{});
+    try expect.equal(@as(u128, 0x0af7651916cd43dd8448eb211c80319c), span.trace_id.raw());
+    try expect.equal(@as(u64, 0xb7ad6b7169203331), span.parent.?.raw());
+    try testing.expect(!span.sampled);
+    var child = span.child(io, "call", .{});
+    // What the next service gets: this trace, with the child as its parent.
+    const next = child.context();
+    try expect.equal(span.trace_id.raw(), next.trace.raw());
+    try expect.equal(child.id.raw(), next.parent.raw());
+    try testing.expect(!next.sampled);
+    try testing.expectEqualStrings("a=b", next.state);
+    child.end(io);
+    span.end(io);
+    try expect.equal(@as(?u128, 0x0af7651916cd43dd8448eb211c80319c), a.seen.items[1].trace);
+    try testing.expect(std.mem.find(u8, a.text(), " parent=b7ad6b7169203331 ") != null);
+    // A bad header begins a trace.
+    var fresh = log.spanUnder(io, .info, "request", .parse("00-no", null), .{});
+    try testing.expect(fresh.parent == null and fresh.sampled and fresh.random);
+    try testing.expect(fresh.trace_id.raw() != span.trace_id.raw());
+    fresh.end(io);
+}
+
 test "logger: a span below the floor writes nothing and still carries ids" {
     const io = testing.io;
     var c: Collect = .init(testing.allocator);

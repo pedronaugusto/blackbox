@@ -10,12 +10,14 @@ All notable changes to blackbox are documented here. The format follows
 - `blackbox.Logger.Options` has one more field with a default, `max_scope_levels`; `blackbox.Logger.core` holds a gate and filters in place of its `level`.
 - `blackbox.Span.begin` takes a `Span.Start`, then the bound fields and the span's own, in place of eight arguments; `blackbox.Scoped(scope)` and `blackbox.Span` have fields more. A program that opens its spans through a scope's `span` changes nothing.
 
+- `blackbox.Record` has one more field, `sampled`: whether its trace is to be recorded.
 - `blackbox.TextSink` has `output`, a `blackbox.Output`, in place of `blackbox.TextSink.writer` and `blackbox.TextSink.lines`, and `blackbox_jsonl.JsonlSink` in place of its own union and `blackbox_jsonl.JsonlSink.lines` and `blackbox_jsonl.JsonlSink.asked`. `blackbox_jsonl.JsonlSink.Output`, `blackbox_jsonl.JsonlSink.Appended` and `blackbox_jsonl.JsonlSink.Opened` are gone: `blackbox.Output`, `blackbox.LogFile` and `blackbox.LogFile.Opened`.
 - `blackbox.Value` has two more members, `object` and `list`: a sink that switches over a field's value writes them too.
 
 ### Added
 
 - A field may be a struct, a tagged union, a tuple, an array or a slice of anything a field may be: an object or a list (`blackbox.Object`, `blackbox.List`), which the text sink writes as `request.method=GET` and `[1,2]`, and the JSON Lines sink as JSON's. What the record's limit leaves out of one is marked, as a cut text is, and one is held to 16 deep.
+- `blackbox.TraceContext` reads and writes W3C Trace Context's `traceparent` and `tracestate`. `spanUnder` on a scope's calls begins a span under a caller's, and `Span.context` gives what to send on. A header that breaks the form begins a new trace.
 - `columns` in the text sink's options: what a line holds, in order, among them the time of day alone and journald's `<6>`.
 - `names` in the JSON Lines sink's options: the names of a record's own members, or none for one left out.
 - `Record.Repeat` numbers a name a record gives twice, for a format whose reader refuses it.

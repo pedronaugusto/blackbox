@@ -6,6 +6,7 @@ const Level = @import("level.zig").Level;
 const Site = @import("Site.zig");
 const encode = @import("encode.zig");
 const Span = @import("Span.zig");
+const TraceContext = @import("TraceContext.zig");
 const options = @import("options.zig");
 
 /// The log calls of `scope`, one method a level, writing to the logger or
@@ -82,8 +83,24 @@ fn Calls(comptime scope: @EnumLiteral(), comptime source: ?std.lang.SourceLocati
         /// A span: written with its duration when it ends. Below the scope's floor it still carries
         /// ids, and writes nothing.
         pub fn span(s: @This(), io: Io, comptime level: Level, comptime name: []const u8, fields: anytype) Span {
+            return s.spanUnder(io, level, name, null, fields);
+        }
+
+        /// A span under another service's, whose context came with its request: in that trace, with that
+        /// span its parent. With no context, or a header `TraceContext.parse` refused, it begins a trace:
+        /// `log.spanUnder(io, .info, "request", .parse(traceparent, tracestate), .{})`. The context's `state`
+        /// is borrowed until the last use of the span and its children.
+        pub fn spanUnder(s: @This(), io: Io, comptime level: Level, comptime name: []const u8, context: ?TraceContext, fields: anytype) Span {
             const site: ?*const Site = comptime if (level.passes(floor)) Site.located(level, scope, name, source) else null;
-            return Span.begin(s.target, io, .{ .level = level, .scope = @tagName(scope), .floor = floor, .site = site }, if (Bound == void) .{} else s.bound, fields);
+            var start: Span.Start = .{ .level = level, .scope = @tagName(scope), .floor = floor, .site = site };
+            if (context) |c| {
+                start.trace_id = c.trace;
+                start.parent = c.parent;
+                start.sampled = c.sampled;
+                start.random = c.random;
+                start.state = c.state;
+            }
+            return Span.begin(s.target, io, start, if (Bound == void) .{} else s.bound, fields);
         }
     };
 }

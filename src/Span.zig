@@ -13,6 +13,7 @@ const aegis = @import("aegis");
 const almanac = @import("almanac");
 const Level = @import("level.zig").Level;
 const ids = @import("ids.zig");
+const TraceContext = @import("TraceContext.zig");
 const Site = @import("Site.zig");
 const encode = @import("encode.zig");
 const Core = @import("Core.zig");
@@ -36,6 +37,13 @@ site: ?*const Site,
 trace_id: ids.TraceId,
 id: ids.SpanId,
 parent: ?ids.SpanId,
+/// Whether its trace is to be recorded; what a span under another service's context has from there, and its
+/// children from it.
+sampled: bool,
+/// Whether the trace id is random, as `TraceContext.random` says.
+random: bool,
+/// The `tracestate` to hand on, borrowed from the context it began under.
+state: []const u8,
 /// When it began, by the wall clock: the time its record shows.
 start: almanac.Timestamp,
 /// When it began, by the monotonic clock: its duration's start.
@@ -68,6 +76,10 @@ pub const Start = struct {
     /// The trace it joins; null begins one.
     trace_id: ?ids.TraceId = null,
     parent: ?ids.SpanId = null,
+    sampled: bool = true,
+    /// Of `trace_id`; one begun here is random.
+    random: bool = false,
+    state: []const u8 = "",
 };
 
 /// A span with the fields `bound`, which its records and its children have too, and then `fields`.
@@ -81,6 +93,9 @@ pub fn begin(target: Core.Target, io: Io, from: Start, bound: anytype, fields: a
         .trace_id = from.trace_id orelse ids.newTrace(io),
         .id = ids.newSpan(io),
         .parent = from.parent,
+        .sampled = from.sampled,
+        .random = from.random or from.trace_id == null,
+        .state = from.state,
         .start = almanac.now(io),
         .started = monotonic(io),
     };
@@ -128,6 +143,9 @@ fn childAt(span: *const Span, io: Io, comptime name: []const u8, comptime source
         .site = site,
         .trace_id = span.trace_id,
         .parent = span.id,
+        .sampled = span.sampled,
+        .random = span.random,
+        .state = span.state,
     }, span.boundFields(), fields);
 }
 
@@ -162,7 +180,13 @@ pub fn log(span: *const Span, io: Io, comptime level: Level, comptime message: [
 fn logAt(span: *const Span, io: Io, comptime level: Level, comptime message: []const u8, comptime source: ?std.lang.SourceLocation, fields: anytype) void {
     if (comptime !level.passes(lowest_floor)) return;
     if (!level.passes(span.floor)) return;
-    Core.emit(span.target, io, Site.located(level, .span, message, source), .{ .trace = span.trace_id, .span = span.id, .scope = span.scope }, encode.join(span.boundFields(), fields));
+    Core.emit(span.target, io, Site.located(level, .span, message, source), .{ .trace = span.trace_id, .span = span.id, .sampled = span.sampled, .scope = span.scope }, encode.join(span.boundFields(), fields));
+}
+
+/// What to send with a request made within the span, so that the service it goes to joins the trace: `{f}`
+/// writes it as the `traceparent` header, and `state`, where it is not empty, is `tracestate`.
+pub fn context(span: *const Span) TraceContext {
+    return .{ .trace = span.trace_id, .parent = span.id, .sampled = span.sampled, .random = span.random, .state = span.state };
 }
 
 /// The span's calls with the place they are made from, as a scope's `at` gives it:
@@ -222,7 +246,7 @@ pub fn end(span: *Span, io: Io) void {
         span.add(.{ .parent = w.buffered() }, field_bytes);
     }
     const raw: Core.Raw = .{
-        .head = .{ .site = site, .at = span.start, .trace = span.trace_id, .span = span.id, .scope = span.scope },
+        .head = .{ .site = site, .at = span.start, .trace = span.trace_id, .span = span.id, .sampled = span.sampled, .scope = span.scope },
         .payload = span.fields[0..span.used],
         .count = span.count,
         .cut = span.cut,

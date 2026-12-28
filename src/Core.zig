@@ -346,6 +346,7 @@ pub const Target = union(enum) {
 pub const Context = struct {
     trace: ?ids.TraceId = null,
     span: ?ids.SpanId = null,
+    sampled: bool = true,
     scope: ?[]const u8 = null,
 };
 
@@ -358,7 +359,7 @@ pub fn emit(target: Target, io: Io, site: *const Site, context: Context, fields:
     if (gate.looksUp() and !core.admitsIn(site.level, context.scope orelse site.scope)) return;
     const protection = io.swapCancelProtection(.blocked);
     defer _ = io.swapCancelProtection(protection);
-    const head: Record.Head = .{ .site = site, .at = almanac.now(io), .trace = context.trace, .span = context.span, .scope = context.scope };
+    const head: Record.Head = .{ .site = site, .at = almanac.now(io), .trace = context.trace, .span = context.span, .sampled = context.sampled, .scope = context.scope };
     const m = encode.measure(fields, core.payloadLimit());
     const encoded: Encoded(@TypeOf(fields)) = .{ .head = head, .fields = fields, .measure = &m, .limit = core.payloadLimit() };
     deliver(target, io, &encoded);
