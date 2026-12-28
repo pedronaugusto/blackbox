@@ -66,7 +66,7 @@ test "rotation: at a size, every record is whole, once and in order, and no file
     try testing.expect(all.old > 5);
     var it = tmp.dir.iterate();
     while (try it.next(io)) |entry| try testing.expect((try tmp.dir.statFile(io, entry.name, .{})).size <= 200);
-    // A record longer than the size has a file to itself, whole.
+    // One longer than the size is whole in one file, and the next record goes to another.
     const long: [300]u8 = @splat('x');
     logger.scoped(.app).info(io, "long", .{ .text = &long });
     logger.scoped(.app).info(io, "after", .{});

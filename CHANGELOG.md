@@ -16,6 +16,9 @@ All notable changes to blackbox are documented here. The format follows
 ### Added
 
 - A field may be a struct, a tagged union, a tuple, an array or a slice of anything a field may be: an object or a list (`blackbox.Object`, `blackbox.List`), which the text sink writes as `request.method=GET` and `[1,2]`, and the JSON Lines sink as JSON's. What the record's limit leaves out of one is marked, as a cut text is, and one is held to 16 deep.
+- `columns` in the text sink's options: what a line holds, in order, among them the time of day alone and journald's `<6>`.
+- `names` in the JSON Lines sink's options: the names of a record's own members, or none for one left out.
+- `Record.Repeat` numbers a name a record gives twice, for a format whose reader refuses it.
 - `rotation` in the options of `TextSink.open` and `JsonlSink.open`: the file is renamed to its name and a number at a size, each period or both, and the oldest past `keep` are deleted. No line is cut or lost at the change.
 - `TextSink.open` appends to a file, with `flush`, `deinit`, `reopen` and `openFailure` as `JsonlSink` has them.
 - `blackbox.Output` and `blackbox.LogFile`, where those sinks write, for a sink of a program's own.
@@ -25,6 +28,11 @@ All notable changes to blackbox are documented here. The format follows
 - `with(fields)` on a scope's calls: the same calls with those fields first in every record and in every span begun from them. `Scoped(.http).With(Fields)` names the type.
 - `at(@src())` on a scope's calls and on a span: the record carries the call's file, line and function (`Site.source`), written by the text sink as `source=src/main.zig:42` and by the JSON Lines sink as `slog` writes `source`.
 - `Level.parse` reads a level's name.
+
+### Fixed
+
+- The text sink escapes the control characters of Latin-1 (a terminal takes U+009B as an escape sequence's start), line and paragraph separators, the marks that turn the direction of text, and bytes that are not UTF-8. It wrote them as they were.
+- The JSON Lines sink and the chronicle sink write DEL and the control characters of Latin-1 as `\u00..`. JSON lets them stand, and a terminal the line was read in acted on them.
 
 ## [0.2.1] - 2026-12-27
 

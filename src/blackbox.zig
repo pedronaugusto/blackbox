@@ -19,6 +19,7 @@ pub const Text = @import("encode.zig").Text;
 pub const Object = @import("encode.zig").Object;
 pub const List = @import("encode.zig").List;
 pub const TextSink = @import("sink/text.zig").TextSink;
+pub const Column = @import("sink/text.zig").Column;
 pub const Lines = @import("sink/Lines.zig");
 pub const LogFile = @import("sink/LogFile.zig");
 pub const Output = @import("sink/Output.zig");
@@ -48,6 +49,7 @@ test {
     _ = @import("queue.zig");
     _ = @import("sink/text.zig");
     _ = @import("sink/input.zig");
+    _ = @import("sink/escape.zig");
     _ = Logger;
     _ = std_log;
 }

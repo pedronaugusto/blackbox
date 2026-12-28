@@ -167,6 +167,35 @@ test "jsonl: objects and lists as JSON's, and what the limit left out marked" {
     try expect.equal(@as(u64, 1), logger.status().cut.raw());
 }
 
+test "jsonl: the caller's names, a member left out, and a field of such a name beside it" {
+    const io = testing.io;
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    var sink: JsonlSink = .init(&out.writer, .{ .names = .{ .time = null, .level = "severity", .scope = null, .msg = "message" } });
+    var logger: blackbox.Logger = try .init(testing.allocator, &.{&sink.sink}, .{});
+    defer logger.deinit(io);
+    logger.scoped(.http).info(io, "in", .{ .scope = 1, .msg = 2, .message = 3 });
+    try testing.expectEqualStrings("{\"severity\":\"INFO\",\"message\":\"in\",\"scope\":1,\"msg\":2,\"message_2\":3}\n", out.written());
+    out.clearRetainingCapacity();
+    sink.options.names = .{ .time = null, .level = null, .scope = null, .msg = null };
+    logger.scoped(.http).info(io, "in", .{});
+    try testing.expectEqualStrings("{}\n", out.written());
+}
+
+test "jsonl: DEL and Latin-1's controls are escaped, and read back as they were" {
+    const io = testing.io;
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    var sink: JsonlSink = .init(&out.writer, .{});
+    var logger: blackbox.Logger = try .init(testing.allocator, &.{&sink.sink}, .{});
+    defer logger.deinit(io);
+    logger.scoped(.http).info(io, "in", .{ .agent = "\u{9b}2J\x7f\u{a0}\u{85}", .stray = "\xe0\u{9b}\xc2" });
+    try testing.expect(std.mem.endsWith(u8, out.written(), "\"agent\":\"\\u009b2J\\u007f\u{a0}\\u0085\",\"stray\":\"\u{fffd}\\u009b\u{fffd}\"}\n"));
+    const parsed = try strand.json.parseStdValue(testing.allocator, std.mem.sliceTo(out.written(), '\n'), .{});
+    defer parsed.deinit();
+    try testing.expectEqualStrings("\u{9b}2J\x7f\u{a0}\u{85}", parsed.value.object.get("agent").?.string);
+}
+
 test "jsonl: every level by slog's name, TRACE below them, whatever the build's floor" {
     inline for (.{
         .{ blackbox.Level.trace, "TRACE" }, .{ blackbox.Level.debug, "DEBUG" }, .{ blackbox.Level.info, "INFO" },

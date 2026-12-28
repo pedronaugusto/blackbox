@@ -4,6 +4,7 @@
 const Record = @This();
 const std = @import("std");
 const expect = @import("shakedown").expect;
+const aegis = @import("aegis");
 const almanac = @import("almanac");
 const Site = @import("Site.zig");
 const Level = @import("level.zig").Level;
@@ -98,6 +99,46 @@ pub fn fields(record: *const Record) encode.Iterator {
     if (record.site.formatted) _ = it.next();
     return it;
 }
+
+/// Names that repeat, for a format whose reader keeps one of two alike or refuses them: a field named as one
+/// before it, or as a member the format gives every record, has a number after its name.
+pub const Repeat = struct {
+    /// The most bytes `ending` writes: an underscore and any `usize`.
+    pub const max_len = 1 + 20;
+
+    /// What goes after the name of field `index` of `record`: nothing, or where the name was given already
+    /// (`taken`, by the format itself, or by a field before it) an underscore and the first number from 2 that
+    /// makes it no other field's name and one not given yet.
+    pub fn ending(record: *const Record, name: []const u8, index: usize, taken: bool, buffer: *[max_len]u8) []const u8 {
+        var given: usize = @intFromBool(taken);
+        var before = record.fields();
+        for (0..index) |_| {
+            const field = before.next() orelse break;
+            given += @intFromBool(std.mem.eql(u8, field.name, name));
+        }
+        if (given == 0) return "";
+        var n: usize = 1;
+        while (true) {
+            n += 1;
+            const text = std.mem.print(buffer, "_{d}", .{n}) catch |err| switch (err) {
+                error.NoSpaceLeft => aegis.assert.never("blackbox: a number is longer than its digits"),
+            };
+            if (isField(record, name, text)) continue;
+            given -= 1;
+            if (given == 0) return text;
+        }
+    }
+
+    /// Whether a field of the record is named `name` and `text`, one after the other.
+    fn isField(record: *const Record, name: []const u8, text: []const u8) bool {
+        var it = record.fields();
+        while (it.next()) |field| {
+            const rest = std.mem.cutPrefix(u8, field.name, name) orelse continue;
+            if (std.mem.eql(u8, rest, text)) return true;
+        }
+        return false;
+    }
+};
 
 test "a header round trips" {
     const site = Site.of(.warn, .db, "slow");

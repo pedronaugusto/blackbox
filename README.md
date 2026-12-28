@@ -147,6 +147,20 @@ it is in, then renders what the queues hold at that moment. Under `.sync`, `star
 a program that picks delivery from its configuration calls it either way. A program that wants the
 drain on a task of its own runs `Logger.drain` there and ends it before `deinit`.
 
+### Columns and names
+
+`TextSink`'s `columns` says what a line holds, in order. `.clock` is the time of day alone, and `.priority`
+writes the `<6>` journald reads a service's levels from:
+
+```zig
+var console: blackbox.TextSink = .init(&stderr.interface, .{ .columns = &.{ .clock, .level, .message, .fields } });
+var journal: blackbox.TextSink = .init(&stdout.interface, .{ .columns = &.{ .priority, .scope, .message, .fields } });
+```
+
+`JsonlSink`'s `names` are those of a record's own members, and null leaves one out:
+`.names = .{ .level = "severity", .msg = "message" }`. Any other shape is a [`Sink`](src/Sink.zig) of the
+program's own.
+
 ### Files
 
 `TextSink.open` and `JsonlSink.open` append to a file, at its end as it is each time and under its advisory

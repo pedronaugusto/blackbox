@@ -25,6 +25,18 @@ const Io = std.Io;
 const Sink = blackbox.Sink;
 const Record = blackbox.Record;
 
+/// The names of a record's own members, for a reader that wants others than `slog`'s; one that is null is left
+/// out of every line. Each differs from the rest, which is the program's to keep.
+pub const Names = struct {
+    time: ?[]const u8 = "time",
+    level: ?[]const u8 = "level",
+    scope: ?[]const u8 = "scope",
+    msg: ?[]const u8 = "msg",
+    source: ?[]const u8 = "source",
+    trace: ?[]const u8 = "trace",
+    span: ?[]const u8 = "span",
+};
+
 /// Writes each record as one JSON object on a line of its own, to a writer or
 /// to a file it appends to.
 pub const JsonlSink = struct {
@@ -35,6 +47,8 @@ pub const JsonlSink = struct {
     options: Options,
 
     pub const Options = struct {
+        /// The names of a record's own members.
+        names: Names = .{},
         /// The zone times are written in; UTC when null.
         zone: ?*const almanac.TimeZone = null,
         /// When the file `open` gives is changed for a new one; never when null. `init` takes none.
@@ -108,6 +122,8 @@ pub const JsonlSink = struct {
     }
 };
 
+const Repeat = blackbox.Record.Repeat;
+
 /// A record as the line `render` writes.
 const Line = struct {
     record: *const Record,
@@ -120,84 +136,87 @@ const Line = struct {
 
 /// One record as one JSON line, its newline included.
 pub fn render(w: *Io.Writer, record: *const Record, options: JsonlSink.Options) Io.Writer.Error!void {
-    try w.writeAll("{\"time\":\"");
-    const offset: ?almanac.Offset = if (options.zone) |zone| zone.offsetAt(record.at) catch null else null;
-    almanac.text.writeTimestamp(w, record.at, offset) catch |err| switch (err) {
-        error.WriteFailed => return error.WriteFailed,
-        else => try w.print("{d}", .{record.at.raw()}),
-    };
-    try w.writeAll("\",\"level\":\"");
-    try w.writeAll(levelName(record.level));
-    try w.writeAll("\",\"scope\":");
-    try string(w, record.scope);
-    try w.writeAll(",\"msg\":");
-    try text(w, record.message());
+    const names = options.names;
+    var object: Object = .{ .w = w };
+    if (names.time) |name| {
+        try object.member(name, "");
+        const offset: ?almanac.Offset = if (options.zone) |zone| zone.offsetAt(record.at) catch null else null;
+        try w.writeByte('"');
+        almanac.text.writeTimestamp(w, record.at, offset) catch |err| switch (err) {
+            error.WriteFailed => return error.WriteFailed,
+            else => try w.print("{d}", .{record.at.raw()}),
+        };
+        try w.writeByte('"');
+    }
+    if (names.level) |name| {
+        try object.member(name, "");
+        try w.print("\"{s}\"", .{levelName(record.level)});
+    }
+    if (names.scope) |name| {
+        try object.member(name, "");
+        try string(w, record.scope);
+    }
+    if (names.msg) |name| {
+        try object.member(name, "");
+        try text(w, record.message());
+    }
     var it = record.fields();
     var index: usize = 0;
     while (it.next()) |field| : (index += 1) {
-        try w.writeByte(',');
-        try memberName(w, record, field.name, index);
-        try w.writeByte(':');
+        try fieldName(&object, record, names, field.name, index);
         try value(w, field.value);
     }
-    if (record.site.source) |source| {
-        try w.writeAll(",\"source\":{\"function\":");
+    if (record.site.source) |source| if (names.source) |name| {
+        try object.member(name, "");
+        try w.writeAll("{\"function\":");
         try string(w, source.fn_name);
         try w.writeAll(",\"file\":");
         try string(w, source.file);
         try w.print(",\"line\":{d}}}", .{source.line});
-    }
-    if (record.trace) |trace| {
-        try w.writeAll(",\"trace\":\"");
-        try w.print("{x:0>32}", .{trace.raw()});
-        try w.writeByte('"');
-    }
-    if (record.span) |span| {
-        try w.writeAll(",\"span\":\"");
-        try w.print("{x:0>16}", .{span.raw()});
-        try w.writeByte('"');
-    }
-    try w.writeAll("}\n");
+    };
+    if (record.trace) |trace| if (names.trace) |name| {
+        try object.member(name, "");
+        try w.print("\"{x:0>32}\"", .{trace.raw()});
+    };
+    if (record.span) |span| if (names.span) |name| {
+        try object.member(name, "");
+        try w.print("\"{x:0>16}\"", .{span.raw()});
+    };
+    try w.writeAll(if (object.first) "{}\n" else "}\n");
 }
+
+/// An object as its members are written.
+const Object = struct {
+    w: *Io.Writer,
+    first: bool = true,
+
+    /// A member's name, `name` and `ending`, which needs no escape, up to its value.
+    fn member(object: *Object, name: []const u8, ending: []const u8) Io.Writer.Error!void {
+        try object.w.writeByte(if (object.first) '{' else ',');
+        object.first = false;
+        try stringThen(object.w, name, ending);
+        try object.w.writeByte(':');
+    }
+};
 
 /// The name of field `index` as a member: `name`, or where the record has given that already, `name` with
 /// the first number after it that is no other field's name and not given yet.
-fn memberName(w: *Io.Writer, record: *const Record, name: []const u8, index: usize) Io.Writer.Error!void {
-    var given: usize = @intFromBool(isOwn(record, name));
-    var before = record.fields();
-    for (0..index) |_| {
-        const field = before.next() orelse break;
-        given += @intFromBool(std.mem.eql(u8, field.name, name));
-    }
-    if (given == 0) return string(w, name);
-    // An underscore and any `usize`.
-    var buffer: [1 + 20]u8 = undefined;
-    var n: usize = 1;
-    while (true) {
-        n += 1;
-        const ending = std.mem.print(&buffer, "_{d}", .{n}) catch |err| switch (err) {
-            error.NoSpaceLeft => aegis.assert.never("blackbox: a number is longer than its digits"),
-        };
-        if (isField(record, name, ending)) continue;
-        given -= 1;
-        if (given == 0) return stringThen(w, name, ending);
-    }
+fn fieldName(object: *Object, record: *const Record, names: Names, name: []const u8, index: usize) Io.Writer.Error!void {
+    var buffer: [Repeat.max_len]u8 = undefined;
+    return object.member(name, Repeat.ending(record, name, index, isOwn(record, names, name), &buffer));
 }
 
 /// Whether `name` is one of the members the record has beside its fields.
-fn isOwn(record: *const Record, name: []const u8) bool {
-    for ([_][]const u8{ "time", "level", "scope", "msg" }) |own| if (std.mem.eql(u8, name, own)) return true;
-    if (record.site.source != null and std.mem.eql(u8, name, "source")) return true;
-    if (record.trace != null and std.mem.eql(u8, name, "trace")) return true;
-    return record.span != null and std.mem.eql(u8, name, "span");
-}
-
-/// Whether a field of the record is named `name` and `ending`, one after the other.
-fn isField(record: *const Record, name: []const u8, ending: []const u8) bool {
-    var it = record.fields();
-    while (it.next()) |field| {
-        if (std.mem.startsWith(u8, field.name, name) and std.mem.eql(u8, field.name[name.len..], ending)) return true;
-    }
+fn isOwn(record: *const Record, names: Names, name: []const u8) bool {
+    for ([_]?[]const u8{
+        names.time,
+        names.level,
+        names.scope,
+        names.msg,
+        if (record.site.source != null) names.source else null,
+        if (record.trace != null) names.trace else null,
+        if (record.span != null) names.span else null,
+    }) |own| if (own) |o| if (std.mem.eql(u8, name, o)) return true;
     return false;
 }
 
@@ -262,18 +281,42 @@ fn text(w: *Io.Writer, t: blackbox.Text) Io.Writer.Error!void {
 }
 
 /// `bytes` and `ending`, which needs no escape, as one JSON string: the content as strand escapes it,
-/// without its quotes, then the ending inside them.
+/// without its quotes, then the ending inside them. DEL and the control characters of Latin-1, which JSON lets
+/// stand, are written `\u00..`: a terminal the line is read in would act on them.
 fn stringThen(w: *Io.Writer, bytes: []const u8, ending: []const u8) Io.Writer.Error!void {
     try w.writeByte('"');
-    var inside: Inside = .{ .out = w };
-    try string(&inside.writer, bytes);
+    var rest = bytes;
+    while (findControl(rest)) |found| {
+        try inside(w, rest[0..found.at]);
+        try w.print("\\u00{x:0>2}", .{found.character});
+        rest = rest[found.at + found.len ..];
+    }
+    try inside(w, rest);
     try w.writeAll(ending);
     try w.writeByte('"');
 }
 
 /// `bytes` as one JSON string, each byte that is not UTF-8 as U+FFFD.
 fn string(w: *Io.Writer, bytes: []const u8) Io.Writer.Error!void {
-    strand.json.writeString(w, bytes, .replace) catch |err| switch (err) {
+    return stringThen(w, bytes, "");
+}
+
+/// The first DEL or control character of Latin-1. In UTF-8 the second is 0xc2 and the character itself, and no
+/// other character has an 0xc2 in it, so a text is never parted inside one.
+fn findControl(bytes: []const u8) ?struct { at: usize, len: usize, character: u8 } {
+    for (bytes, 0..) |byte, i| {
+        if (byte == 0x7f) return .{ .at = i, .len = 1, .character = byte };
+        if (byte != 0xc2 or i + 1 == bytes.len) continue;
+        const next = bytes[i + 1];
+        if (next >= 0x80 and next <= 0x9f) return .{ .at = i, .len = 2, .character = next };
+    }
+    return null;
+}
+
+/// `bytes` as the inside of a JSON string.
+fn inside(w: *Io.Writer, bytes: []const u8) Io.Writer.Error!void {
+    var within: Inside = .{ .out = w };
+    strand.json.writeString(&within.writer, bytes, .replace) catch |err| switch (err) {
         error.WriteFailed => return error.WriteFailed,
         error.InvalidUtf8 => aegis.assert.never("blackbox: a string written with .replace is never refused"),
     };

@@ -86,6 +86,7 @@ fn oneLine(_: void, case: *shakedown.Case) !void {
     const line = out.written();
     try expect.equal(@as(u8, '\n'), line[line.len - 1]);
     for (line[0 .. line.len - 1]) |b| try testing.expect(b >= 0x20 and b != 0x7f);
+    try testing.expect(std.unicode.utf8ValidateSlice(line));
 }
 
 test "text sink: whatever bytes a field holds, one line" {
