@@ -128,8 +128,8 @@ fn cellOf(limiter: *Limiter, site: *const Site) ?*Cell {
 }
 
 /// `ms` milliseconds on the clock.
-fn at(ms: i96) Monotonic {
-    return .fromRaw(ms * std.time.ns_per_ms);
+fn at(ms: i64) Monotonic {
+    return .fromTimestampClamped(std.Io.Timestamp.zero.addDuration(.fromMilliseconds(ms)), .down);
 }
 
 test "the first of a period, then one in so many, and what was left out told once" {

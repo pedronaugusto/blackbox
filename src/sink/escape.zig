@@ -6,6 +6,7 @@
 //! that looks like one.
 const std = @import("std");
 const Writer = std.Io.Writer;
+const aegis = @import("aegis");
 const shakedown = @import("shakedown");
 const expect = shakedown.expect;
 
@@ -18,7 +19,13 @@ const Unit = struct {
         if (text[i] < 0x80) return .{ .len = 1, .what = .{ .character = text[i] } };
         const len = std.unicode.utf8ByteSequenceLength(text[i]) catch return .{ .len = 1, .what = .stray };
         if (len > text.len - i) return .{ .len = 1, .what = .stray };
-        const character = std.unicode.utf8Decode(text[i..][0..len]) catch return .{ .len = 1, .what = .stray };
+        const decoded = switch (len) {
+            2 => std.unicode.utf8Decode2(text[i..][0..2].*),
+            3 => std.unicode.utf8Decode3(text[i..][0..3].*),
+            4 => std.unicode.utf8Decode4(text[i..][0..4].*),
+            else => aegis.assert.never("a byte past ASCII starts a sequence of two to four"),
+        };
+        const character = decoded catch return .{ .len = 1, .what = .stray };
         return .{ .len = len, .what = .{ .character = character } };
     }
 

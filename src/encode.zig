@@ -164,7 +164,8 @@ pub fn Joined(comptime First: type, comptime Second: type) type {
         first: First,
         second: Second,
 
-        const blackbox_joined = true;
+        /// Private: what `isJoined` knows this type by. `@hasDecl` finds a public declaration alone.
+        pub const blackbox_joined = true;
     };
 }
 

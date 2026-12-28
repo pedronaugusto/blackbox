@@ -202,7 +202,7 @@ fn anyHeader(_: void, case: *shakedown.Case) !void {
     // What is accepted is written as version 00 and read back the same.
     var buffer: [header_len]u8 = undefined;
     const again = parse(try std.mem.print(&buffer, "{f}", .{context}), context.state).?;
-    try testing.expect(again.trace.raw() == context.trace.raw() and again.parent.raw() == context.parent.raw());
+    try testing.expect(again.trace == context.trace and again.parent == context.parent);
     try testing.expectEqualStrings(text[3..52], buffer[3..52]);
 }
 

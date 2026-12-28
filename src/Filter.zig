@@ -58,7 +58,14 @@ const Cell = enum(u64) {
 };
 
 /// How many of the cells a reader looks at: past them every one is free.
-const Used = enum(u32) { none = 0, _ };
+const Used = enum(u32) {
+    none = 0,
+    _,
+
+    fn of(cells: usize) Used {
+        return @fromBackingInt(@intCast(cells)); // safe: twice a u16 at most
+    }
+};
 
 /// A scope as a cell names it: 56 bits of its name's hash, never zero, with the low 8 clear.
 pub const Key = enum(u64) {
@@ -140,11 +147,11 @@ pub fn set(filter: *Filter, levels: Levels) error{TooManyScopes}!void {
         const key = Key.of(scope.name);
         filter.cellFor(key).store(.of(key, .of(scope.level)), .release);
     }
-    var used: u32 = 0;
+    var used: usize = 0;
     for (filter.cells, 1..) |*cell, n| if (cell.load(.monotonic) != .free) {
-        used = @intCast(n); // safe: twice a u16 at most
+        used = n;
     };
-    filter.used.store(@fromBackingInt(used), .release);
+    filter.used.store(.of(used), .release);
     filter.default.store(to, .release);
 }
 

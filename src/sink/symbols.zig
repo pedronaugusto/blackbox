@@ -18,7 +18,8 @@ pub fn text(buffer: *[max_len]u8, address: u64, named: bool) []const u8 {
 /// The place of the call that returns to `address`, `/src/main.zig:42 answer`; null where the program has no debug
 /// information for it, or none can be read.
 pub fn describe(buffer: *[max_len]u8, address: u64) ?[]const u8 {
-    if (!std.options.allow_stack_tracing) return null;
+    // Nothing is called from the first byte of memory, and std looks for a program there as for any.
+    if (!std.options.allow_stack_tracing or address <= 1) return null;
     const info = std.debug.getSelfDebugInfo() catch |err| switch (err) {
         error.UnsupportedTarget => return null,
     };

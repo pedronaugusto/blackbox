@@ -192,7 +192,7 @@ fn begin(o: *Opened, at: almanac.Timestamp) Io.Writer.Error!void {
 
 /// A file found at the path, made if it was not there.
 const Found = struct {
-    file: Io.File,
+    file: aegis.own.File,
     /// Whether it held something.
     joins: bool,
 
@@ -206,28 +206,29 @@ const Found = struct {
             errdefer readable.close(io);
             const held = joins or try readable.length(io) != 0;
             file.close(io);
-            return .{ .file = readable, .joins = held };
+            return .{ .file = .init(readable), .joins = held };
         };
-        return .{ .file = file, .joins = joins };
+        return .{ .file = .init(file), .joins = joins };
     }
 };
 
 /// The file at `path`, created if it is not there, owned, with a writer that appends to it.
 fn append(io: Io, dir: Io.Dir, path: []const u8, buffer: []u8, rotation: ?Rotation) OpenError!Opened {
-    const found = try Found.at(io, dir, path, .default_file, rotation != null);
-    errdefer found.file.close(io);
-    var w = found.file.writer(io, buffer);
-    try w.seekToUnbuffered(try found.file.length(io));
+    var found = try Found.at(io, dir, path, .default_file, rotation != null);
+    errdefer found.file.deinit(io);
+    const file = found.file.borrow().*;
+    var w = file.writer(io, buffer);
+    try w.seekToUnbuffered(try file.length(io));
     w.interface.vtable = &.{ .drain = drainAtEnd };
     var turning: ?Turning = null;
     if (rotation) |r| {
-        const stat = try found.file.stat(io);
+        const stat = try file.stat(io);
         if (stat.kind == .file) {
             turning = .{ .dir = .of(dir), .path = path, .rotation = r, .inode = stat.inode, .permissions = stat.permissions, .period = null };
             turning.?.wrote(stat);
         }
     }
-    return .{ .file = .init(found.file), .writer = w, .joins = found.joins, .turning = turning };
+    return .{ .file = .init(found.file.take()), .writer = w, .joins = found.joins, .turning = turning };
 }
 
 /// The file at `path` open to be read as well as written, or null where it cannot be, or is no regular
@@ -366,7 +367,8 @@ const Turning = struct {
         if (length == 0) return false;
         if (t.rotation.size) |most| if (most.compare(.fromRaw(length +| size)) == .lt) return true;
         const period = t.period orelse return false;
-        return period < t.now orelse return false;
+        const now = t.now orelse return false;
+        return period < now;
     }
 
     /// The file was changed for another: what failed before is over.
@@ -405,6 +407,7 @@ fn turn(o: *Opened, size: usize, locked: *bool) Io.Writer.Error!void {
             else => |e| return t.failed(e),
         };
         if (named != null and named.? == t.inode) {
+            // glint-ignore: Z026 -- the hand-off after it asks for the length too, and reports what it meets
             const length = w.file.length(io) catch return;
             if (!t.due(length, size)) return;
             if (t.wait > 0) {
@@ -418,16 +421,16 @@ fn turn(o: *Opened, size: usize, locked: *bool) Io.Writer.Error!void {
                 t.failure = err;
             };
         }
-        const found = Found.at(io, t.dir.get(), t.path, t.permissions, true) catch |err| return t.failed(err);
-        const stat = found.file.stat(io) catch |err| {
-            found.file.close(io);
+        var found = Found.at(io, t.dir.get(), t.path, t.permissions, true) catch |err| return t.failed(err);
+        const stat = found.file.borrow().stat(io) catch |err| {
+            found.file.deinit(io);
             return t.failed(err);
         };
         if (locked.*) w.file.unlock(io);
         locked.* = false;
         o.file.deinit(io);
-        o.file = .init(found.file);
-        w.file = found.file;
+        o.file = .init(found.file.take());
+        w.file = o.file.borrow().*;
         o.joins = found.joins;
         t.inode = stat.inode;
         t.permissions = stat.permissions;
