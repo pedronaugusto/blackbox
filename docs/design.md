@@ -192,16 +192,16 @@ filling for each signal and one being sent. Writing a record only fills a buffer
 no call. A batch the receiver could not take (429, 502, 503, 504, or no answer) is sent again, later each time,
 until `give_up`; meanwhile the buffers fill, and once one is full the newest records are dropped, each counted
 as the sink's failure. A batch refused for any other reason is dropped at once and counted, since it would be
-refused again. `stop` sends what is left once, within `Options.stop_within`, and drops the rest counted. A span's `tracestate` is
-not exported, since its record does not hold it.
+refused again. `stop` sends what is left once, within `Options.stop_within`, and drops the rest counted. A
+span's `tracestate` is not exported, since its record does not hold it.
 
 ## Modules
 
 `blackbox` depends on aegis and almanac alone, so the toolchain may log through it. `blackbox_jsonl`
 (the JSON Lines sink, over strand), `blackbox_otlp` (the OTLP sink, over `blackbox_jsonl`) and
 `blackbox_chronicle` (the chronicle sink, over chronicle and `blackbox_jsonl`) are each made by a function of
-blackbox's `build.zig` (`jsonl`, `otlp`, `chronicle`), on the first ask and kept with the instance. strand and chronicle are lazy dependencies those functions alone
-ask for, so a program on `blackbox` alone fetches neither. The build takes no options: every project
+blackbox's `build.zig` (`jsonl`, `otlp`, `chronicle`), on the first ask and kept with the instance. strand and
+chronicle are lazy dependencies those functions alone ask for, so a program on `blackbox` alone fetches neither. The build takes no options: every project
 reaching blackbox builds the same one. The `std.log` backend is reached through one atomic
 pointer the program sets with `install`; before it, a record goes to std's default log and is counted.
 `uninstall` waits for the calls that hold the logger, on whatever thread, so the logger can be freed next.
@@ -224,3 +224,8 @@ The encoder round trips every field kind and cuts texts to prefixes at any limit
 bytes a field holds, the text and JSON Lines sinks write one line, and strand reads the JSON back with
 numbers and texts as written. The chronicle sink appends a turn as one batch, counts a journal's
 refusal, and loses a record refused for its own sake alone, appending the rest of its batch in halves.
+Levels changed while a task logs leave every scope at its old level or its new one. A log that rotates keeps every
+line whole and in one file, and goes on after a death between any two of its steps. A `traceparent` of any bytes is
+a context that is written back the same, or none. OTLP bodies are compared with ones worked out from its
+specification, and the sink is run against a receiver that is busy, refuses, blocks or never answers, each record
+sent or counted. Text of any bytes comes out as UTF-8 with nothing in it that acts on a line or a terminal.

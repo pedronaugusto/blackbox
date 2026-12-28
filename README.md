@@ -1,7 +1,8 @@
 # blackbox
 
-blackbox: logging and tracing for Zig. Structured records with levels and typed fields, spans, a
-`std.log` backend, and sinks; delivery at the call, or through queues a drain task renders. A
+blackbox: logging and tracing for Zig. Structured records with levels and typed fields, spans that
+join a trace between services, a `std.log` backend, and sinks for text, JSON Lines, files that rotate and
+OpenTelemetry; delivery at the call, or through queues a drain task renders. A
 secret cannot reach a log (refused at compile time), no record is lost silently (dropped records
 are counted and reported), and there is no thread-local context: a span or a producer is a value
 handed where it is used. Built on aegis and almanac.
