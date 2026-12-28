@@ -21,6 +21,7 @@ const Record = @import("../Record.zig");
 const encode = @import("../encode.zig");
 const ids = @import("../ids.zig");
 const escape = @import("escape.zig");
+const places = @import("symbols.zig");
 const Level = @import("../level.zig").Level;
 const Terminal = std.Io.Terminal;
 
@@ -65,6 +66,9 @@ pub const TextSink = struct {
         /// What a line holds, in order, a space between two. What a record has not, such as its place in the
         /// source, is left out with its space.
         columns: []const Column = &default_columns,
+        /// Whether a stack trace (`blackbox.Stack`) is written as files, lines and functions, which reads the
+        /// program's debug information the first time, slowly, and keeps it in memory; else as addresses.
+        symbols: bool = false,
         /// When the file `open` gives is changed for a new one; never when null. `init` takes none.
         rotation: ?LogFile.Rotation = null,
     };
@@ -143,7 +147,7 @@ const Line = struct {
 
 /// One record as one line, its newline included: `options.columns` in their order.
 pub fn render(w: *std.Io.Writer, record: *const Record, options: TextSink.Options) std.Io.Writer.Error!void {
-    var row: Row = .{ .t = .{ .writer = w, .mode = options.color } };
+    var row: Row = .{ .t = .{ .writer = w, .mode = options.color }, .symbols = options.symbols };
     for (options.columns) |column| try row.write(column, record, options);
     try w.writeByte('\n');
 }
@@ -151,6 +155,7 @@ pub fn render(w: *std.Io.Writer, record: *const Record, options: TextSink.Option
 /// What a column writes, and the space before all but the first.
 const Row = struct {
     t: Terminal,
+    symbols: bool,
     first: bool = true,
 
     fn gap(row: *Row) std.Io.Writer.Error!void {
@@ -199,7 +204,7 @@ const Row = struct {
             .source => if (record.site.source) |source| {
                 try row.gap();
                 try w.writeAll("source=");
-                try value(w, .{ .text = .{ .bytes = source.file, .cut = false } });
+                try value(w, .{ .text = .{ .bytes = source.file, .cut = false } }, false);
                 try w.print(":{d}", .{source.line});
             },
             .ids => {
@@ -271,7 +276,7 @@ fn pair(row: *Row, path: Path, v: encode.Value) std.Io.Writer.Error!void {
         return row.t.writer.writeAll("…");
     }
     try pairName(row, path);
-    try value(row.t.writer, v);
+    try value(row.t.writer, v, row.symbols);
 }
 
 fn pairName(row: *Row, path: Path) std.Io.Writer.Error!void {
@@ -282,9 +287,9 @@ fn pairName(row: *Row, path: Path) std.Io.Writer.Error!void {
     try color(row.t, .reset);
 }
 
-/// A value: numbers and booleans as they are, `null`, a text bare where it can be, a list in brackets and an
-/// object in braces.
-pub fn value(w: *std.Io.Writer, v: encode.Value) std.Io.Writer.Error!void {
+/// A value: numbers and booleans as they are, `null`, a text bare where it can be, a list and a stack trace in
+/// brackets and an object in braces.
+pub fn value(w: *std.Io.Writer, v: encode.Value, symbols: bool) std.Io.Writer.Error!void {
     switch (v) {
         .object => |object| {
             try w.writeByte('{');
@@ -294,7 +299,7 @@ pub fn value(w: *std.Io.Writer, v: encode.Value) std.Io.Writer.Error!void {
                 if (!first) try w.writeByte(',');
                 try escape.name(w, member.name);
                 try w.writeByte('=');
-                try item(w, member.value);
+                try item(w, member.value, symbols);
             }
             if (object.cut) try w.writeAll(if (first) "…" else ",…");
             try w.writeByte('}');
@@ -305,9 +310,22 @@ pub fn value(w: *std.Io.Writer, v: encode.Value) std.Io.Writer.Error!void {
             var first = true;
             while (it.next()) |one| : (first = false) {
                 if (!first) try w.writeByte(',');
-                try item(w, one);
+                try item(w, one, symbols);
             }
             if (list.cut) try w.writeAll(if (first) "…" else ",…");
+            try w.writeByte(']');
+        },
+        .stack => |stack| {
+            try w.writeByte('[');
+            var frames = stack;
+            var first = true;
+            while (frames.next()) |address| : (first = false) {
+                if (!first) try w.writeByte(',');
+                var buffer: [places.max_len]u8 = undefined;
+                const frame = places.text(&buffer, address, symbols);
+                if (symbols) try quoted(w, .{ .bytes = frame, .cut = false }) else try w.writeAll(frame);
+            }
+            if (stack.cut) try w.writeAll(if (first) "…" else ",…");
             try w.writeByte(']');
         },
         .int => |n| try w.print("{d}", .{n}),
@@ -323,8 +341,8 @@ pub fn value(w: *std.Io.Writer, v: encode.Value) std.Io.Writer.Error!void {
 }
 
 /// A value in a list or in braces: a text always in quotes, since a comma or a bracket in it would end it.
-fn item(w: *std.Io.Writer, v: encode.Value) std.Io.Writer.Error!void {
-    return if (v == .text) quoted(w, v.text) else value(w, v);
+fn item(w: *std.Io.Writer, v: encode.Value, symbols: bool) std.Io.Writer.Error!void {
+    return if (v == .text) quoted(w, v.text) else value(w, v, symbols);
 }
 
 fn quoted(w: *std.Io.Writer, text: encode.Text) std.Io.Writer.Error!void {
@@ -392,6 +410,19 @@ test "the caller's columns, in the caller's order" {
     const none = try line(.{ .n = 1 }, head, .{ .columns = &.{} });
     defer testing.allocator.free(none);
     try testing.expectEqualStrings("\n", none);
+}
+
+test "a stack trace is a list of addresses, and its cut end marked" {
+    const addresses = [_]usize{ 1, 2 };
+    const site = Site.of(.err, .app, "failed");
+    const Stack = @import("../Stack.zig");
+    const plain = try line(.{ .stack = Stack{ .addresses = &addresses, .cut = true } }, .{ .site = site, .at = .fromRaw(0) }, .{});
+    defer testing.allocator.free(plain);
+    try testing.expectEqualStrings("1970-01-01T00:00:00Z ERROR app: failed stack=[0x1,0x2,…]\n", plain);
+    // No program has anything there: the number stands, in quotes as a place would.
+    const named = try line(.{ .stack = Stack{ .addresses = &addresses } }, .{ .site = site, .at = .fromRaw(0) }, .{ .symbols = true });
+    defer testing.allocator.free(named);
+    try testing.expectEqualStrings("1970-01-01T00:00:00Z ERROR app: failed stack=[\"0x1\",\"0x2\"]\n", named);
 }
 
 test "a field reaches no terminal as an escape sequence" {

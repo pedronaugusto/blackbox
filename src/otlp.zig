@@ -120,6 +120,9 @@ pub const OtlpSink = struct {
         stop_within: Time = .literal("5s"),
         /// Whether spans go of a trace that the service it came from did not sample (`Record.sampled`).
         unsampled: bool = false,
+        /// Whether a stack trace goes as files, lines and functions, as `TextSink`'s option says; else as
+        /// addresses.
+        symbols: bool = false,
 
         /// A wait, in milliseconds.
         pub const Time = aegis.units.Duration(.millisecond, u32);
@@ -281,7 +284,7 @@ pub const OtlpSink = struct {
         const s = state.value();
         const batch = s.batches.getPtr(signal);
         const was_full = batch.full;
-        const written: Io.Writer.Error!void = if (s.stopping) error.WriteFailed else append(batch, signal, record);
+        const written: Io.Writer.Error!void = if (s.stopping) error.WriteFailed else append(batch, signal, record, self.options.symbols);
         if (written) |_| {
             if (batch.records == 0) batch.since = monotonic(io);
             batch.records += 1;
@@ -301,7 +304,7 @@ pub const OtlpSink = struct {
     }
 
     /// Writes `record` at the batch's end; with no room for it and what ends a body, nothing.
-    fn append(batch: *Batch, signal: Signal, record: *const Record) Io.Writer.Error!void {
+    fn append(batch: *Batch, signal: Signal, record: *const Record, symbols: bool) Io.Writer.Error!void {
         var w: Io.Writer = .fixed(batch.bytes[0 .. batch.bytes.len - body.tail.len]);
         w.end = batch.used;
         if (batch.records > 0 and std.mem.eql(u8, batch.scope, record.scope)) {
@@ -311,8 +314,8 @@ pub const OtlpSink = struct {
             try body.group(&w, signal, record.scope);
         }
         switch (signal) {
-            .logs => try body.log(&w, record),
-            .traces => try body.span(&w, record, record.ended.?, record.trace.?, record.span.?),
+            .logs => try body.log(&w, record, symbols),
+            .traces => try body.span(&w, record, record.ended.?, record.trace.?, record.span.?, symbols),
         }
         batch.used = w.end;
         batch.scope = record.scope;

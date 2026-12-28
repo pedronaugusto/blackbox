@@ -161,6 +161,13 @@ it is in, then renders what the queues hold at that moment. Under `.sync`, `star
 a program that picks delivery from its configuration calls it either way. A program that wants the
 drain on a task of its own runs `Logger.drain` there and ends it before `deinit`.
 
+An error's trace is a field as well. A sink writes its addresses, or, with `.symbols = true` in its options, the
+file, line and function at each:
+
+```zig
+work() catch |err| log.err(io, "failed", .{ .@"error" = err, .stack = blackbox.Stack.ofError(@errorReturnTrace()) });
+```
+
 ### Columns and names
 
 `TextSink`'s `columns` says what a line holds, in order. `.clock` is the time of day alone, and `.priority`

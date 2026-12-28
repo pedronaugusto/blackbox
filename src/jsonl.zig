@@ -49,6 +49,9 @@ pub const JsonlSink = struct {
     pub const Options = struct {
         /// The names of a record's own members.
         names: Names = .{},
+        /// Whether a stack trace is written as files, lines and functions, as `TextSink`'s option says; else as
+        /// addresses, `"0x104a2c"`.
+        symbols: bool = false,
         /// The zone times are written in; UTC when null.
         zone: ?*const almanac.TimeZone = null,
         /// When the file `open` gives is changed for a new one; never when null. `init` takes none.
@@ -164,7 +167,7 @@ pub fn render(w: *Io.Writer, record: *const Record, options: JsonlSink.Options) 
     var index: usize = 0;
     while (it.next()) |field| : (index += 1) {
         try fieldName(&object, record, names, field.name, index);
-        try value(w, field.value);
+        try value(w, field.value, options.symbols);
     }
     if (record.site.source) |source| if (names.source) |name| {
         try object.member(name, "");
@@ -232,7 +235,7 @@ fn levelName(level: blackbox.Level) []const u8 {
 }
 
 /// A value as a JSON member's.
-fn value(w: *Io.Writer, v: blackbox.Value) Io.Writer.Error!void {
+fn value(w: *Io.Writer, v: blackbox.Value, symbols: bool) Io.Writer.Error!void {
     switch (v) {
         .int => |n| try w.print("{d}", .{n}),
         .uint => |n| try w.print("{d}", .{n}),
@@ -240,6 +243,18 @@ fn value(w: *Io.Writer, v: blackbox.Value) Io.Writer.Error!void {
         .bool => |b| try w.writeAll(if (b) "true" else "false"),
         .null => try w.writeAll("null"),
         .text => |t| try writeText(w, t),
+        .stack => |stack| {
+            try w.writeByte('[');
+            var frames = stack;
+            var first = true;
+            while (frames.next()) |address| : (first = false) {
+                if (!first) try w.writeByte(',');
+                var buffer: [blackbox.symbols.max_len]u8 = undefined;
+                try writeString(w, blackbox.symbols.text(&buffer, address, symbols));
+            }
+            if (stack.cut) try w.writeAll(if (first) "\"…\"" else ",\"…\"");
+            try w.writeByte(']');
+        },
         // A struct's names differ from each other already.
         .object => |object| {
             try w.writeByte('{');
@@ -249,7 +264,7 @@ fn value(w: *Io.Writer, v: blackbox.Value) Io.Writer.Error!void {
                 if (!first) try w.writeByte(',');
                 try writeString(w, member.name);
                 try w.writeByte(':');
-                try value(w, member.value);
+                try value(w, member.value, symbols);
             }
             if (object.cut) try w.writeAll(if (first) "\"…\":null" else ",\"…\":null");
             try w.writeByte('}');
@@ -260,7 +275,7 @@ fn value(w: *Io.Writer, v: blackbox.Value) Io.Writer.Error!void {
             var first = true;
             while (it.next()) |item| : (first = false) {
                 if (!first) try w.writeByte(',');
-                try value(w, item);
+                try value(w, item, symbols);
             }
             if (list.cut) try w.writeAll(if (first) "\"…\"" else ",\"…\"");
             try w.writeByte(']');

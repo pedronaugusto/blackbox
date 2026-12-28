@@ -47,6 +47,9 @@ pub const ChronicleSink = struct {
     pub const Options = struct {
         /// The zone the events' `time` is written in; UTC when null.
         zone: ?*const almanac.TimeZone = null,
+        /// Whether a stack trace is kept as files, lines and functions, as `TextSink`'s option says; else as
+        /// addresses, which mean nothing once this program has ended.
+        symbols: bool = false,
         /// What a crash inside an append leaves: a prefix of the batch, or all of it or none.
         commit: Journal.Commit = .group,
         /// Past this many bytes of records waiting, a write appends them without waiting for
@@ -97,7 +100,7 @@ pub const ChronicleSink = struct {
         self.pending.ensureUnusedCapacity(self.gpa, 1) catch return error.WriteFailed;
         const start = self.bytes.items.len;
         var out: Io.Writer.Allocating = .fromArrayList(self.gpa, &self.bytes);
-        const rendered = blackbox_jsonl.render(&out.writer, record, .{ .zone = self.options.zone });
+        const rendered = blackbox_jsonl.render(&out.writer, record, .{ .zone = self.options.zone, .symbols = self.options.symbols });
         self.bytes = out.toArrayList();
         rendered catch |err| {
             self.bytes.shrinkRetainingCapacity(start);

@@ -19,6 +19,10 @@ pub const Value = @import("encode.zig").Value;
 pub const Text = @import("encode.zig").Text;
 pub const Object = @import("encode.zig").Object;
 pub const List = @import("encode.zig").List;
+pub const Stack = @import("Stack.zig");
+pub const Frames = @import("encode.zig").Frames;
+/// What stands at a stack trace's addresses, for a sink of a program's own.
+pub const symbols = @import("sink/symbols.zig");
 pub const TextSink = @import("sink/text.zig").TextSink;
 pub const Column = @import("sink/text.zig").Column;
 pub const Lines = @import("sink/Lines.zig");
@@ -52,6 +56,8 @@ test {
     _ = @import("sink/text.zig");
     _ = @import("sink/input.zig");
     _ = @import("sink/escape.zig");
+    _ = @import("sink/symbols.zig");
+    _ = Stack;
     _ = Logger;
     _ = std_log;
 }

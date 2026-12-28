@@ -74,9 +74,9 @@ pass without end. The text sink writes an object flat, `request.method=GET`.
 more argument to every call would be paid by those who do not want it. The place is part of the static `Site`,
 so a record carries nothing for it.
 
-**A stack trace is a field**, `blackbox.errorTrace(@errorReturnTrace())`: the return addresses, copied at the
+**A stack trace is a field**, `blackbox.Stack.ofError(@errorReturnTrace())`: the return addresses, copied at the
 call as numbers. Finding their names opens the program's debug information, far too slow for a call, so a
-sink does it, where its options ask.
+sink does it, where its options ask (`symbols`).
 
 ## Levels
 

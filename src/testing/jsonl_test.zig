@@ -196,6 +196,18 @@ test "jsonl: DEL and Latin-1's controls are escaped, and read back as they were"
     try testing.expectEqualStrings("\u{9b}2J\x7f\u{a0}\u{85}", parsed.value.object.get("agent").?.string);
 }
 
+test "jsonl: a stack trace as a list of texts" {
+    const io = testing.io;
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    var sink: JsonlSink = .init(&out.writer, .{});
+    var logger: blackbox.Logger = try .init(testing.allocator, &.{&sink.sink}, .{});
+    defer logger.deinit(io);
+    const addresses = [_]usize{ 0x10, 0x20 };
+    logger.scoped(.http).info(io, "in", .{ .stack = blackbox.Stack{ .addresses = &addresses, .cut = true }, .none = blackbox.Stack.ofError(null) });
+    try testing.expect(std.mem.endsWith(u8, out.written(), "\"stack\":[\"0x10\",\"0x20\",\"…\"],\"none\":null}\n"));
+}
+
 test "jsonl: every level by slog's name, TRACE below them, whatever the build's floor" {
     inline for (.{
         .{ blackbox.Level.trace, "TRACE" }, .{ blackbox.Level.debug, "DEBUG" }, .{ blackbox.Level.info, "INFO" },

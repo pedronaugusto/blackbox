@@ -58,7 +58,7 @@ pub fn group(w: *Writer, signal: Signal, scope: []const u8) Writer.Error!void {
 }
 
 /// A `LogRecord` (opentelemetry-proto, logs/v1).
-pub fn log(w: *Writer, record: *const Record) Writer.Error!void {
+pub fn log(w: *Writer, record: *const Record, symbols: bool) Writer.Error!void {
     try w.print("{{\"timeUnixNano\":\"{d}\",\"severityNumber\":{d},\"severityText\":\"{s}\",\"body\":{{\"stringValue\":", .{
         unixNano(record.at.raw()),
         severity(record.level),
@@ -66,21 +66,21 @@ pub fn log(w: *Writer, record: *const Record) Writer.Error!void {
     });
     try jsonl.writeText(w, record.message());
     try w.writeByte('}');
-    try attributesOf(w, record);
+    try attributesOf(w, record, symbols);
     if (record.trace) |trace| try w.print(",\"flags\":{d},\"traceId\":\"{x:0>32}\"", .{ @intFromBool(record.sampled), trace.raw() });
     if (record.span) |id| try w.print(",\"spanId\":\"{x:0>16}\"", .{id.raw()});
     try w.writeByte('}');
 }
 
 /// A `Span` (opentelemetry-proto, trace/v1) of the record of one that `ended`, `trace` and `id` its ids.
-pub fn span(w: *Writer, record: *const Record, ended: Record.Ended, trace: blackbox.TraceId, id: blackbox.SpanId) Writer.Error!void {
+pub fn span(w: *Writer, record: *const Record, ended: Record.Ended, trace: blackbox.TraceId, id: blackbox.SpanId, symbols: bool) Writer.Error!void {
     try w.print("{{\"traceId\":\"{x:0>32}\",\"spanId\":\"{x:0>16}\"", .{ trace.raw(), id.raw() });
     if (ended.parent) |parent| try w.print(",\"parentSpanId\":\"{x:0>16}\"", .{parent.raw()});
     try w.print(",\"flags\":{d},\"name\":", .{@intFromBool(record.sampled)});
     try jsonl.writeText(w, record.message());
     const start = unixNano(record.at.raw());
     try w.print(",\"kind\":{d},\"startTimeUnixNano\":\"{d}\",\"endTimeUnixNano\":\"{d}\"", .{ kind(ended.kind), start, start +| ended.took.raw() });
-    try attributesOf(w, record);
+    try attributesOf(w, record, symbols);
     switch (ended.status) {
         .unset => {},
         // STATUS_CODE_OK and STATUS_CODE_ERROR.
@@ -134,7 +134,7 @@ const function_name = "code.function.name";
 
 /// `attributes`: the record's place in the source, then the fields the program gave, no name twice (the
 /// specification has a receiver do what it likes with one that is). Nothing where there are none.
-fn attributesOf(w: *Writer, record: *const Record) Writer.Error!void {
+fn attributesOf(w: *Writer, record: *const Record, symbols: bool) Writer.Error!void {
     var first = true;
     if (record.site.source) |source| {
         try w.writeAll(",\"attributes\":[{\"key\":\"" ++ file_name ++ "\",\"value\":{\"stringValue\":");
@@ -154,7 +154,7 @@ fn attributesOf(w: *Writer, record: *const Record) Writer.Error!void {
         try w.writeAll("{\"key\":");
         try jsonl.writeStringThen(w, field.name, Record.Repeat.ending(record, field.name, index, isPlace(record, field.name), &buffer));
         try w.writeAll(",\"value\":");
-        try value(w, field.value);
+        try value(w, field.value, symbols);
         try w.writeByte('}');
     }
     if (!first) try w.writeByte(']');
@@ -168,7 +168,7 @@ fn isPlace(record: *const Record, name: []const u8) bool {
 
 /// An `AnyValue` (opentelemetry-proto, common/v1); null is one with no member. What the record's limit cut is
 /// marked as in JSON Lines.
-fn value(w: *Writer, v: blackbox.Value) Writer.Error!void {
+fn value(w: *Writer, v: blackbox.Value, symbols: bool) Writer.Error!void {
     switch (v) {
         .int => |n| try w.print("{{\"intValue\":\"{d}\"}}", .{n}),
         // `intValue` is an `int64`: a larger one keeps its digits as a text.
@@ -185,6 +185,19 @@ fn value(w: *Writer, v: blackbox.Value) Writer.Error!void {
             try jsonl.writeText(w, text);
             try w.writeByte('}');
         },
+        .stack => |stack| {
+            try w.writeAll("{\"arrayValue\":{\"values\":[");
+            var frames = stack;
+            var first = true;
+            while (frames.next()) |address| : (first = false) {
+                var buffer: [blackbox.symbols.max_len]u8 = undefined;
+                try w.writeAll(if (first) "{\"stringValue\":" else ",{\"stringValue\":");
+                try jsonl.writeString(w, blackbox.symbols.text(&buffer, address, symbols));
+                try w.writeByte('}');
+            }
+            if (stack.cut) try w.writeAll(if (first) "{\"stringValue\":\"…\"}" else ",{\"stringValue\":\"…\"}");
+            try w.writeAll("]}}");
+        },
         .object => |object| {
             try w.writeAll("{\"kvlistValue\":{\"values\":[");
             var it = object.fields();
@@ -193,7 +206,7 @@ fn value(w: *Writer, v: blackbox.Value) Writer.Error!void {
                 try w.writeAll(if (first) "{\"key\":" else ",{\"key\":");
                 try jsonl.writeString(w, member.name);
                 try w.writeAll(",\"value\":");
-                try value(w, member.value);
+                try value(w, member.value, symbols);
                 try w.writeByte('}');
             }
             if (object.cut) try w.writeAll(if (first) "{\"key\":\"…\",\"value\":{}}" else ",{\"key\":\"…\",\"value\":{}}");
@@ -205,7 +218,7 @@ fn value(w: *Writer, v: blackbox.Value) Writer.Error!void {
             var first = true;
             while (it.next()) |item| : (first = false) {
                 if (!first) try w.writeByte(',');
-                try value(w, item);
+                try value(w, item, symbols);
             }
             if (list.cut) try w.writeAll(if (first) "{\"stringValue\":\"…\"}" else ",{\"stringValue\":\"…\"}");
             try w.writeAll("]}}");

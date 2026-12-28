@@ -19,22 +19,26 @@
 const std = @import("std");
 const aegis = @import("aegis");
 const almanac = @import("almanac");
+const Stack = @import("Stack.zig");
 
 /// A value's kind in the encoded form.
-pub const Kind = enum(u8) { int, uint, float, bool, text, null, object, list };
+pub const Kind = enum(u8) { int, uint, float, bool, text, null, object, list, stack };
 
 /// Name address, name length, kind.
 pub const name_bytes = 8 + 2 + 1;
 /// A text's length and its cut mark, before its bytes; an object's and a list's too.
 pub const text_header = 4 + 1;
+/// A return address in a stack trace.
+const frame_bytes = 8;
 /// How deep objects and lists go: one inside this many others is written empty, marked cut. A type that points
 /// at itself has no depth of its own.
 pub const max_depth = 16;
 
 /// What a value is written as.
-const Form = enum { int, uint, float, bool, string, formatted, tag, error_name, instant, wide, null, optional, object, list };
+const Form = enum { int, uint, float, bool, string, formatted, tag, error_name, instant, wide, null, optional, object, list, stack };
 
 fn formOf(comptime T: type) Form {
+    if (T == Stack) return .stack;
     return switch (@typeInfo(T)) {
         .bool => .bool,
         .comptime_int => .wide,
@@ -263,6 +267,7 @@ fn valueBytes(v: anytype, depth: u8, most: usize) Bytes {
         .null => .{ .fixed = 0 },
         .optional => if (v) |inner| valueBytes(deref(inner), depth, most) else .{ .fixed = 0 },
         .string => .{ .text = v.len },
+        .stack => .{ .text = v.addresses.len *| frame_bytes },
         .tag => .{ .text = tagName(v).len },
         .error_name => .{ .text = @errorName(v).len },
         .wide => .{ .text = counted("{d}", wideValue(v)) },
@@ -442,6 +447,7 @@ fn putValue(dest: []u8, v: anytype, allot: usize, depth: u8) Written {
         .wide => return printed(dest, "{d}", wideValue(v), allot),
         .formatted => return printed(dest, "{f}", v, allot),
         .instant => return printed(dest, "{f}", Rfc3339(T){ .at = v }, allot),
+        .stack => return putStack(dest, v, allot),
         .object => return putNested(dest, .object, v, allot, depth),
         .list => return putNested(dest, .list, v, allot, depth),
     }
@@ -488,8 +494,21 @@ fn fixedBytes(v: anytype) usize {
         .bool => 1,
         .null => 0,
         .optional => if (v) |inner| fixedBytes(deref(inner)) else 0,
-        .string, .tag, .error_name, .wide, .formatted, .instant, .object, .list => text_header,
+        .string, .tag, .error_name, .wide, .formatted, .instant, .object, .list, .stack => text_header,
     };
+}
+
+/// A stack trace's addresses, as many as `allot` bytes hold.
+fn putStack(dest: []u8, stack: Stack, allot: usize) Written {
+    const kept = @min(stack.addresses.len, allot / frame_bytes);
+    const short = kept < stack.addresses.len;
+    dest[0] = @backingInt(Kind.stack);
+    std.mem.writeInt(u32, dest[1..5], @intCast(kept * frame_bytes), .little);
+    dest[5] = @intFromBool(short or stack.cut);
+    for (stack.addresses[0..kept], 0..) |address, i| {
+        std.mem.writeInt(u64, dest[1 + text_header + (i * frame_bytes) ..][0..frame_bytes], address, .little);
+    }
+    return .{ .used = 1 + text_header + (kept * frame_bytes), .cut = short };
 }
 
 fn number(dest: []u8, kind: Kind, v: anytype) Written {
@@ -551,6 +570,7 @@ pub const Value = union(Kind) {
     null,
     object: Object,
     list: List,
+    stack: Frames,
 };
 
 /// A text value; `cut` when the record's limit cut it, or its `format` failed before its end.
@@ -594,6 +614,21 @@ pub const List = struct {
     };
 };
 
+/// A stack trace's return addresses (`Stack`). `cut` when there were more, before the record's limit or past it.
+pub const Frames = struct {
+    /// Private: the addresses' encoding.
+    bytes: []const u8,
+    cut: bool,
+
+    /// The next address, taken off.
+    pub fn next(frames: *Frames) ?u64 {
+        if (frames.bytes.len == 0) return null;
+        const address = std.mem.readInt(u64, frames.bytes[0..frame_bytes], .little);
+        frames.bytes = frames.bytes[frame_bytes..];
+        return address;
+    }
+};
+
 /// The fields of an encoded payload, in order.
 pub const Iterator = struct {
     bytes: []const u8,
@@ -635,7 +670,7 @@ const Read = struct {
                 used = 0;
                 break :blk .null;
             },
-            .text, .object, .list => blk: {
+            .text, .object, .list, .stack => blk: {
                 const n = std.mem.readInt(u32, v[0..4], .little);
                 used = text_header + n;
                 const bytes = v[text_header..][0..n];
@@ -644,6 +679,7 @@ const Read = struct {
                     .text => .{ .text = .{ .bytes = bytes, .cut = cut } },
                     .object => .{ .object = .{ .bytes = bytes, .cut = cut } },
                     .list => .{ .list = .{ .bytes = bytes, .cut = cut } },
+                    .stack => .{ .stack = .{ .bytes = bytes, .cut = cut } },
                     else => aegis.assert.never("blackbox: the kinds are those above"),
                 };
             },
@@ -709,6 +745,29 @@ test "every kind round trips" {
     try testing.expectEqualStrings(&code, it.next().?.value.text.bytes);
     try testing.expectEqualStrings("ABCD", it.next().?.value.text.bytes);
     try expect.equal(@as(?Field, null), it.next());
+}
+
+test "a stack trace is its addresses, as many as fit" {
+    var buffer: [256]u8 = undefined;
+    const addresses = [_]usize{ 0x1000, 0x2000, 0x3000 };
+    const none: ?Stack = null;
+    const fields = .{ .stack = Stack{ .addresses = &addresses }, .none = none, .n = 1 };
+    var whole_ = roundTrip(fields, 256, &buffer);
+    var frames = whole_.next().?.value.stack;
+    try expect.equal(false, frames.cut);
+    for (addresses) |address| try expect.equal(@as(?u64, address), frames.next());
+    try expect.equal(@as(?u64, null), frames.next());
+    try expect.equal(Value.null, whole_.next().?.value);
+    // Room for two addresses and a half: two, marked, and the fields after them.
+    const m = measure(fields, 256);
+    var short = roundTrip(fields, m.fixed + (2 * frame_bytes) + 4, &buffer);
+    var some = short.next().?.value.stack;
+    try expect.equal(true, some.cut);
+    try expect.equal(@as(?u64, 0x1000), some.next());
+    try expect.equal(@as(?u64, 0x2000), some.next());
+    try expect.equal(@as(?u64, null), some.next());
+    try expect.equal(Value.null, short.next().?.value);
+    try expect.equal(@as(u64, 1), short.next().?.value.uint);
 }
 
 test "texts past the limit are cut in order, at a character's start, and marked" {
