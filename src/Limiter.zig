@@ -116,9 +116,13 @@ fn cellOf(limiter: *Limiter, site: *const Site) ?*Cell {
     const hash = std.hash.int(@as(u64, @intFromPtr(site)));
     for (0..@min(probes, limiter.cells.len)) |i| {
         const cell = &limiter.cells[@intCast((hash +% i) % limiter.cells.len)];
-        const held = cell.site.load(.monotonic) orelse
-            cell.site.cmpxchgStrong(null, site, .monotonic, .monotonic) orelse return cell;
-        if (held == site) return cell;
+        if (cell.site.load(.monotonic)) |held| {
+            if (held == site) return cell;
+            continue;
+        }
+        // Free: this site's, unless another call took it just now, for this site or for another.
+        const taken = cell.site.cmpxchgStrong(null, site, .monotonic, .monotonic) orelse return cell;
+        if (taken == site) return cell;
     }
     return null;
 }
