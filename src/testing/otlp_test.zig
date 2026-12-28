@@ -242,6 +242,26 @@ test "otlp: a batch the receiver could not take goes again, and one it refuses d
     try expect.equal(@as(?u16, 400), status.failure.?.status);
 }
 
+test "otlp: a batch goes again after the statuses the specification lists, and after no other" {
+    const io = testing.io;
+    for ([_]u16{ 408, 429, 502, 503, 504, 301, 400, 401, 404, 413, 500, 501, 505 }, 0..) |status, i| {
+        const again = i < 5;
+        var receiver: Receiver = .{ .answers = &.{ .{ .status = status }, .{ .status = 200 } } };
+        defer receiver.deinit();
+        var sink: OtlpSink = try .init(testing.allocator, receiver.sender(), .{ .service = "s", .every = soon, .retry_first = soon, .retry_most = soon });
+        defer sink.deinit(io);
+        var bytes: [512]u8 = undefined;
+        const record = try recordOf(&bytes, .{ .site = blackbox.Site.of(.info, .http, "one"), .at = at }, .{}, null);
+        try sink.start(io);
+        try sink.sink.write(io, &record);
+        try receiver.waitCalls(io, if (again) 2 else 1);
+        sink.stop(io);
+        try expect.equal(@as(usize, if (again) 2 else 1), receiver.bodies.items.len);
+        try expect.equal(@as(u64, @intFromBool(again)), sink.status(io).sent.raw());
+        try expect.equal(@as(u64, @intFromBool(!again)), sink.status(io).dropped.raw());
+    }
+}
+
 test "otlp: a receiver that is gone holds up no record, and memory stays what it was" {
     const io = testing.io;
     var receiver: Receiver = .{ .blocked = .init(.shut) };

@@ -6,8 +6,8 @@
 //! Memory is bounded: three buffers of `Options.batch_bytes`, taken by `init`, one filling with log records, one
 //! with spans, one being sent. A record is written into its buffer and nothing else happens at the call, so a
 //! receiver that is slow or gone holds up no task that logs. A batch goes once it is half full or
-//! `Options.every` old. One the receiver could not take (429, 502, 503, 504, as the specification lists them, or no
-//! answer at all) is sent again, later each time and never before the receiver asked, until `Options.give_up`;
+//! `Options.every` old. One the receiver could not take (408, 429, 502, 503, 504, as the specification lists them, or
+//! no answer at all) is sent again, later each time and never before the receiver asked, until `Options.give_up`;
 //! any other refusal would be repeated, so its batch is dropped at once. While one is being sent the others fill,
 //! and a record that finds its buffer full is dropped: the newest, counted by `status` and as the sink's failure
 //! (`Logger.sinkStatus`).
@@ -56,7 +56,7 @@ pub const Answer = struct {
     fn verdict(answer: Answer) Verdict {
         return switch (answer.status orelse return .later) {
             200...299 => .taken,
-            429, 502, 503, 504 => .later,
+            408, 429, 502, 503, 504 => .later,
             else => .refused,
         };
     }

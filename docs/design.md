@@ -190,7 +190,7 @@ adds.
 gives each body to a function of the program's, which has the HTTP client, the address and the credentials.
 Logs and spans go in batches of their own. Memory is three buffers of the caller's size, taken at `init`: one
 filling for each signal and one being sent. Writing a record only fills a buffer, so a slow receiver holds up
-no call. A batch the receiver could not take (429, 502, 503, 504, or no answer) is sent again, later each time,
+no call. A batch the receiver could not take (408, 429, 502, 503, 504, or no answer) is sent again, later each time,
 until `give_up`; meanwhile the buffers fill, and once one is full the newest records are dropped, each counted
 as the sink's failure. A batch refused for any other reason is dropped at once and counted, since it would be
 refused again. `stop` sends what is left once, within `Options.stop_within`, and drops the rest counted. A
