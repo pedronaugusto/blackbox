@@ -57,10 +57,12 @@ pub fn group(w: *Writer, signal: Signal, scope: []const u8) Writer.Error!void {
     });
 }
 
-/// A `LogRecord` (opentelemetry-proto, logs/v1).
+/// A `LogRecord` (opentelemetry-proto, logs/v1). It was observed as it was made, which the format asks to be said.
 pub fn log(w: *Writer, record: *const Record, symbols: bool) Writer.Error!void {
-    try w.print("{{\"timeUnixNano\":\"{d}\",\"severityNumber\":{d},\"severityText\":\"{s}\",\"body\":{{\"stringValue\":", .{
-        unixNano(record.at.raw()),
+    const at = unixNano(record.at.raw());
+    try w.print("{{\"timeUnixNano\":\"{d}\",\"observedTimeUnixNano\":\"{d}\",\"severityNumber\":{d},\"severityText\":\"{s}\",\"body\":{{\"stringValue\":", .{
+        at,
+        at,
         severity(record.level),
         severityText(record.level),
     });

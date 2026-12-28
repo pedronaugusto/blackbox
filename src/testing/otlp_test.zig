@@ -122,7 +122,7 @@ test "otlp: log records grouped by scope, in the specification's JSON form" {
     try testing.expectEqualStrings("{\"resourceLogs\":[{\"resource\":{\"attributes\":[" ++
         "{\"key\":\"service.name\",\"value\":{\"stringValue\":\"my.service\"}},{\"key\":\"service.version\",\"value\":{\"stringValue\":\"1.0\"}}" ++
         "]},\"scopeLogs\":[{\"scope\":{\"name\":\"http\"},\"logRecords\":[" ++
-        "{\"timeUnixNano\":\"1544712660300000000\",\"severityNumber\":9,\"severityText\":\"INFO\",\"body\":{\"stringValue\":\"Example log record\"},\"attributes\":[" ++
+        "{\"timeUnixNano\":\"1544712660300000000\",\"observedTimeUnixNano\":\"1544712660300000000\",\"severityNumber\":9,\"severityText\":\"INFO\",\"body\":{\"stringValue\":\"Example log record\"},\"attributes\":[" ++
         "{\"key\":\"text\",\"value\":{\"stringValue\":\"some string\"}}," ++
         "{\"key\":\"yes\",\"value\":{\"boolValue\":true}}," ++
         "{\"key\":\"n\",\"value\":{\"intValue\":\"10\"}}," ++
@@ -133,9 +133,9 @@ test "otlp: log records grouped by scope, in the specification's JSON form" {
         "{\"key\":\"map\",\"value\":{\"kvlistValue\":{\"values\":[{\"key\":\"key\",\"value\":{\"stringValue\":\"some \\\"value\\\"\"}}]}}}," ++
         "{\"key\":\"nan\",\"value\":{\"doubleValue\":\"NaN\"}}" ++
         "],\"flags\":1,\"traceId\":\"5b8efff798038103d269b633813fc60c\",\"spanId\":\"eee19b7ec3c1b174\"}," ++
-        "{\"timeUnixNano\":\"0\",\"severityNumber\":17,\"severityText\":\"ERROR\",\"body\":{\"stringValue\":\"two\"}}" ++
+        "{\"timeUnixNano\":\"0\",\"observedTimeUnixNano\":\"0\",\"severityNumber\":17,\"severityText\":\"ERROR\",\"body\":{\"stringValue\":\"two\"}}" ++
         "]},{\"scope\":{\"name\":\"db\"},\"logRecords\":[" ++
-        "{\"timeUnixNano\":\"7\",\"severityNumber\":1,\"severityText\":\"TRACE\",\"body\":{\"stringValue\":\"three\"},\"attributes\":[" ++
+        "{\"timeUnixNano\":\"7\",\"observedTimeUnixNano\":\"7\",\"severityNumber\":1,\"severityText\":\"TRACE\",\"body\":{\"stringValue\":\"three\"},\"attributes\":[" ++
         "{\"key\":\"a\",\"value\":{\"intValue\":\"1\"}},{\"key\":\"a_2\",\"value\":{\"intValue\":\"2\"}}" ++
         "],\"flags\":0,\"traceId\":\"00000000000000000000000000000001\"}" ++
         "]}]}]}", receiver.bodies.items[0]);
