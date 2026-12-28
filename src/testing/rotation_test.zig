@@ -214,4 +214,11 @@ test "rotation: where the change is refused the sink goes on in the file it has"
     const text = try tmp.dir.readFileAlloc(io, path, testing.allocator, .limited(4096));
     defer testing.allocator.free(text);
     try expectCounted(text, 0, 5);
+    // Another program changes the file after all: the sink follows it, and nothing is wrong any more.
+    try tmp.dir.rename(path, tmp.dir, "moved.log", io);
+    logger.scoped(.app).info(io, "r", .{ .n = 5 });
+    try expect.equal(@as(?blackbox.LogFile.RotateError, null), sink.rotationFailure());
+    const after = try tmp.dir.readFileAlloc(io, path, testing.allocator, .limited(4096));
+    defer testing.allocator.free(after);
+    try expectCounted(after, 5, 1);
 }

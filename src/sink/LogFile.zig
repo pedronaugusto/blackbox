@@ -366,6 +366,13 @@ const Turning = struct {
         return period < t.now orelse return false;
     }
 
+    /// The file was changed for another: what failed before is over.
+    fn went(t: *Turning) void {
+        t.failure = null;
+        t.waits = 0;
+        t.wait = 0;
+    }
+
     fn failed(t: *Turning, err: RotateError) void {
         t.failure = err;
         t.waits = @min((t.waits * 2) + 1, 1023);
@@ -389,6 +396,7 @@ fn turn(o: *Opened, size: usize, locked: *bool) Io.Writer.Error!void {
     defer _ = io.swapCancelProtection(protection);
     for (0..max_turns) |_| {
         if (!t.whole) return;
+        var renamed = false;
         const named: ?Io.File.INode = if (t.dir.get().statFile(io, t.path, .{})) |stat| stat.inode else |err| switch (err) {
             error.FileNotFound => null,
             else => |e| return t.failed(e),
@@ -401,8 +409,8 @@ fn turn(o: *Opened, size: usize, locked: *bool) Io.Writer.Error!void {
                 return;
             }
             rename(t, io) catch |err| return t.failed(err);
-            t.failure = null;
-            t.waits = 0;
+            renamed = true;
+            t.went();
             prune(t, io) catch |err| {
                 t.failure = err;
             };
@@ -419,6 +427,8 @@ fn turn(o: *Opened, size: usize, locked: *bool) Io.Writer.Error!void {
         w.file = found.file;
         o.joins = found.joins;
         t.inode = stat.inode;
+        // Where another program changed the file, or this one could not open the new one until now.
+        if (!renamed) t.went();
         t.wrote(stat);
         locked.* = try lockFile(w);
     }
