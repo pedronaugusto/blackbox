@@ -228,7 +228,7 @@ fn append(io: Io, dir: Io.Dir, path: []const u8, buffer: []u8, rotation: ?Rotati
             turning.?.wrote(stat);
         }
     }
-    return .{ .file = .init(found.file.take()), .writer = w, .joins = found.joins, .turning = turning };
+    return .{ .file = found.file.move(), .writer = w, .joins = found.joins, .turning = turning };
 }
 
 /// The file at `path` open to be read as well as written, or null where it cannot be, or is no regular
@@ -429,7 +429,7 @@ fn turn(o: *Opened, size: usize, locked: *bool) Io.Writer.Error!void {
         if (locked.*) w.file.unlock(io);
         locked.* = false;
         o.file.deinit(io);
-        o.file = .init(found.file.take());
+        o.file = found.file.move();
         w.file = o.file.borrow().*;
         o.joins = found.joins;
         t.inode = stat.inode;
