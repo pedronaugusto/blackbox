@@ -88,8 +88,12 @@ fn add(span: *Span, fields: anytype, limit: usize) void {
 
 /// A span within this one: its trace, this span its parent, its level.
 pub fn child(span: *const Span, io: Io, comptime name: []const u8, fields: anytype) Span {
+    return span.childAt(io, name, null, fields);
+}
+
+fn childAt(span: *const Span, io: Io, comptime name: []const u8, comptime source: ?std.lang.SourceLocation, fields: anytype) Span {
     const site: ?*const Site = if (span.site == null) null else switch (span.level) {
-        inline else => |level| Site.of(level, .span, name),
+        inline else => |level| Site.located(level, .span, name, source),
     };
     return begin(span.target, io, span.level, span.scope, span.floor, site, span.trace_id, span.id, fields);
 }
@@ -119,9 +123,50 @@ pub fn enabled(span: *const Span, comptime level: Level) bool {
 /// A record in the span, with its scope, trace and id, unless the scope's floor is above it. A level
 /// below every scope's floor is not compiled.
 pub fn log(span: *const Span, io: Io, comptime level: Level, comptime message: []const u8, fields: anytype) void {
+    span.logAt(io, level, message, null, fields);
+}
+
+fn logAt(span: *const Span, io: Io, comptime level: Level, comptime message: []const u8, comptime source: ?std.lang.SourceLocation, fields: anytype) void {
     if (comptime !level.passes(lowest_floor)) return;
     if (!level.passes(span.floor)) return;
-    Core.emit(span.target, io, Site.of(level, .span, message), .{ .trace = span.trace_id, .span = span.id, .scope = span.scope }, fields);
+    Core.emit(span.target, io, Site.located(level, .span, message, source), .{ .trace = span.trace_id, .span = span.id, .scope = span.scope }, fields);
+}
+
+/// The span's calls with the place they are made from, as a scope's `at` gives it:
+/// `span.at(@src()).warn(io, "retried", .{})`. It borrows the span.
+pub fn at(span: *const Span, comptime place: std.lang.SourceLocation) At(place) {
+    return .{ .span = span };
+}
+
+/// What `at` returns.
+pub fn At(comptime place: std.lang.SourceLocation) type {
+    return struct {
+        span: *const Span,
+
+        pub fn trace(s: @This(), io: Io, comptime message: []const u8, fields: anytype) void {
+            s.log(io, .trace, message, fields);
+        }
+        pub fn debug(s: @This(), io: Io, comptime message: []const u8, fields: anytype) void {
+            s.log(io, .debug, message, fields);
+        }
+        pub fn info(s: @This(), io: Io, comptime message: []const u8, fields: anytype) void {
+            s.log(io, .info, message, fields);
+        }
+        pub fn warn(s: @This(), io: Io, comptime message: []const u8, fields: anytype) void {
+            s.log(io, .warn, message, fields);
+        }
+        pub fn err(s: @This(), io: Io, comptime message: []const u8, fields: anytype) void {
+            s.log(io, .err, message, fields);
+        }
+        /// A record in the span, as `Span.log` makes it.
+        pub fn log(s: @This(), io: Io, comptime level: Level, comptime message: []const u8, fields: anytype) void {
+            s.span.logAt(io, level, message, place, fields);
+        }
+        /// A span within it, as `Span.child` makes it.
+        pub fn child(s: @This(), io: Io, comptime name: []const u8, fields: anytype) Span {
+            return s.span.childAt(io, name, place, fields);
+        }
+    };
 }
 
 /// Writes the span, its fields, its duration on the monotonic clock and its parent's id, as every id is

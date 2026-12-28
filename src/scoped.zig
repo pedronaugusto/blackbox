@@ -11,10 +11,22 @@ const options = @import("options.zig");
 /// the producer it is made from. A level below the scope's compile-time floor
 /// compiles to nothing.
 pub fn Scoped(comptime scope: @EnumLiteral()) type {
+    return Calls(scope, null);
+}
+
+/// `Scoped` with a place in the source, which `at` gives.
+fn Calls(comptime scope: @EnumLiteral(), comptime source: ?std.lang.SourceLocation) type {
     return struct {
         target: Core.Target,
 
         const floor = options.floor(scope);
+
+        /// These calls with the place they are made from: `log.at(@src()).info(io, "answered", .{})`. The
+        /// record's site holds it (`Site.source`), so it costs the call nothing, and each sink writes the
+        /// file and the line. Zig gives a function its caller's place only where the caller writes `@src()`.
+        pub fn at(s: @This(), comptime place: std.lang.SourceLocation) Calls(scope, place) {
+            return .{ .target = s.target };
+        }
 
         pub fn trace(s: @This(), io: Io, comptime message: []const u8, fields: anytype) void {
             s.log(io, .trace, message, fields);
@@ -44,13 +56,13 @@ pub fn Scoped(comptime scope: @EnumLiteral()) type {
         /// through `std.log` routed there.
         pub fn log(s: @This(), io: Io, comptime level: Level, comptime message: []const u8, fields: anytype) void {
             if (comptime !level.passes(floor)) return;
-            Core.emit(s.target, io, Site.of(level, scope, message), .{}, fields);
+            Core.emit(s.target, io, Site.located(level, scope, message, source), .{}, fields);
         }
 
         /// A span: written with its duration when it ends. Below the scope's floor it still carries
         /// ids, and writes nothing.
         pub fn span(s: @This(), io: Io, comptime level: Level, comptime name: []const u8, fields: anytype) Span {
-            const site: ?*const Site = comptime if (level.passes(floor)) Site.of(level, scope, name) else null;
+            const site: ?*const Site = comptime if (level.passes(floor)) Site.located(level, scope, name, source) else null;
             return Span.begin(s.target, io, level, @tagName(scope), floor, site, null, null, fields);
         }
     };

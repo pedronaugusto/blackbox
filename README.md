@@ -63,10 +63,7 @@ span.end(io);
 Levels by scope and by sink, changed at any time by any task: no call waits for a change, and one that is
 off costs a load and a branch. `parse` reads them from text, and names the part it refuses:
 
-<!-- BEGIN GENERATED zig build docs -- levels -->
 ```zig
-const blackbox = @import("blackbox");
-
 var logger: blackbox.Logger = try .init(gpa, &.{ &console.sink, &file.sink }, .{});
 defer logger.deinit(io);
 
@@ -79,7 +76,14 @@ try logger.setSinkLevels(0, .{ .default = .warn });
 const log = logger.scoped(.http);
 if (log.enabled(.debug)) log.debug(io, "headers", .{ .bytes = 512 });
 ```
-<!-- END GENERATED -->
+
+A call's file and line, where the program gives them. They are part of what the compiler makes for the call,
+so a record costs no more for them:
+
+```zig
+// … WARN  http: slow took_ms=900 source=src/server.zig:42
+log.at(@src()).warn(io, "slow", .{ .took_ms = 900 });
+```
 
 `std.log` routed through the logger, so a library's records reach the same sinks (the program sets
 `pub const std_options: std.Options = .{ .logFn = blackbox.std_log.logFn };`; std's `log_level` and

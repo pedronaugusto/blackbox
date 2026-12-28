@@ -2,6 +2,8 @@
 //!
 //!   2026-11-17T16:32:02.123Z INFO  http: answered status=200 took=1ms200us trace=4bf9… span=00f0…
 //!
+//! and, for a call that gave its place (`log.at(@src())`), ` source=src/main.zig:42` before the ids.
+//!
 //! A value is written bare where it can be read back bare, else quoted with `\"`, `\\` and control
 //! bytes as `\x..`; a message's control bytes are escaped the same way, so a field cannot forge a
 //! line. A text the record's limit cut is followed by `…`, a value's after its quotes. Colour is the
@@ -102,6 +104,11 @@ pub fn render(w: *std.Io.Writer, record: *const Record, options: TextSink.Option
         try color(t, .reset);
         try value(w, field.value);
     }
+    if (record.site.source) |source| {
+        try w.writeAll(" source=");
+        try value(w, .{ .text = .{ .bytes = source.file, .cut = false } });
+        try w.print(":{d}", .{source.line});
+    }
     if (record.trace) |trace| {
         try w.writeAll(" trace=");
         try ids.writeHex(w, trace);
@@ -181,6 +188,13 @@ test "a record as one logfmt line" {
     const text = try line(.{ .status = 200, .path = "/a b", .ok = true, .nothing = null }, .{ .site = Site.of(.info, .http, "answered"), .at = at, .span = try ids.SpanId.fromRaw(255) }, .{});
     defer testing.allocator.free(text);
     try testing.expectEqualStrings("2023-11-14T22:13:20.123Z INFO  http: answered status=200 path=\"/a b\" ok=true nothing=null span=00000000000000ff\n", text);
+}
+
+test "a site's place is written after its fields" {
+    const site = comptime Site.located(.info, .http, "answered", .{ .module = "app", .file = "src/my main.zig", .fn_name = "serve", .line = 42, .column = 9 });
+    const text = try line(.{ .status = 200 }, .{ .site = site, .at = .fromRaw(0) }, .{});
+    defer testing.allocator.free(text);
+    try testing.expectEqualStrings("1970-01-01T00:00:00Z INFO  http: answered status=200 source=\"src/my main.zig\":42\n", text);
 }
 
 test "a field cannot forge a line" {

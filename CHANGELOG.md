@@ -14,6 +14,7 @@ All notable changes to blackbox are documented here. The format follows
 - `Logger.setLevels` changes the levels written, by scope, while the program logs; `Logger.setSinkLevels` does so for one sink. No call takes a lock or writes an atomic for it, and one that is off costs what it did.
 - `blackbox.Levels`: a level for every scope and others for some, `off` among them. `Levels.parse` reads one from text, `info,http=debug,db=off`, and names the part it refuses; `{f}` writes it back.
 - `enabled` on a scope's calls and on a span: whether a record at a level would be written now.
+- `at(@src())` on a scope's calls and on a span: the record carries the call's file, line and function (`Site.source`), written by the text sink as `source=src/main.zig:42` and by the JSON Lines sink as `slog` writes `source`.
 - `Level.parse` reads a level's name.
 
 ## [0.2.1] - 2026-12-27

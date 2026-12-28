@@ -3,7 +3,8 @@
 //!
 //!   {"time":"2026-11-17T16:32:02.123Z","level":"INFO","scope":"http","msg":"answered","status":200}
 //!
-//! then its fields as members in their order, and `trace` and `span` as hex when it has them. Names
+//! then its fields as members in their order, `source` with its `function`, `file` and `line`, as `slog` writes it,
+//! where the call gave its place (`log.at(@src())`), and `trace` and `span` as hex when it has them. Names
 //! and texts are JSON strings as strand writes them (`strand.json.writeString`), bytes that are not
 //! UTF-8 each written as U+FFFD, so whatever a field holds, the line is JSON and one line. A text the
 //! record's limit cut ends in `…` inside its string. A float that is not finite is the string `NaN`,
@@ -320,6 +321,13 @@ pub fn render(w: *Io.Writer, record: *const Record, options: JsonlSink.Options) 
         try w.writeByte(':');
         try value(w, field.value);
     }
+    if (record.site.source) |source| {
+        try w.writeAll(",\"source\":{\"function\":");
+        try string(w, source.fn_name);
+        try w.writeAll(",\"file\":");
+        try string(w, source.file);
+        try w.print(",\"line\":{d}}}", .{source.line});
+    }
     if (record.trace) |trace| {
         try w.writeAll(",\"trace\":\"");
         try w.print("{x:0>32}", .{trace.raw()});
@@ -360,6 +368,7 @@ fn memberName(w: *Io.Writer, record: *const Record, name: []const u8, index: usi
 /// Whether `name` is one of the members the record has beside its fields.
 fn isOwn(record: *const Record, name: []const u8) bool {
     for ([_][]const u8{ "time", "level", "scope", "msg" }) |own| if (std.mem.eql(u8, name, own)) return true;
+    if (record.site.source != null and std.mem.eql(u8, name, "source")) return true;
     if (record.trace != null and std.mem.eql(u8, name, "trace")) return true;
     return record.span != null and std.mem.eql(u8, name, "span");
 }

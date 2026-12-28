@@ -51,6 +51,37 @@ test "jsonl: ids in hex at their full width, a span's scope, and a message's byt
     try testing.expectEqualStrings("{\"time\":\"2023-11-14T22:13:20.123Z\",\"level\":\"WARN\",\"scope\":\"pool\",\"msg\":\"slow\\u0001\\\"\",\"trace\":\"00000000000000000000000000000abc\",\"span\":\"00000000000000ff\"}\n", out.written());
 }
 
+test "jsonl: a call's place as slog writes one, and a field named source beside it" {
+    const io = testing.io;
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    var sink: JsonlSink = .init(&out.writer, .{});
+    var logger: blackbox.Logger = try .init(testing.allocator, &.{&sink.sink}, .{});
+    defer logger.deinit(io);
+    const log = logger.scoped(.db);
+    const here = @src();
+    log.at(here).warn(io, "slow", .{ .source = "replica" });
+    var span = log.at(here).span(io, .info, "query", .{});
+    span.at(here).info(io, "row", .{});
+    var child = span.at(here).child(io, "fetch", .{});
+    child.end(io);
+    span.end(io);
+    log.info(io, "nowhere", .{ .source = "replica" });
+    var lines = std.mem.splitScalar(u8, out.written(), '\n');
+    for (0..4) |n| {
+        const parsed = try strand.json.parseStdValue(testing.allocator, lines.next().?, .{});
+        defer parsed.deinit();
+        const source = parsed.value.object.get("source").?.object;
+        try testing.expectEqualStrings(here.file, source.get("file").?.string);
+        try testing.expectEqualStrings(here.fn_name, source.get("function").?.string);
+        try expect.equal(@as(i64, here.line), source.get("line").?.integer);
+        if (n == 0) try testing.expectEqualStrings("replica", parsed.value.object.get("source_2").?.string);
+    }
+    const parsed = try strand.json.parseStdValue(testing.allocator, lines.next().?, .{});
+    defer parsed.deinit();
+    try testing.expectEqualStrings("replica", parsed.value.object.get("source").?.string);
+}
+
 test "jsonl: every level by slog's name, TRACE below them, whatever the build's floor" {
     inline for (.{
         .{ blackbox.Level.trace, "TRACE" }, .{ blackbox.Level.debug, "DEBUG" }, .{ blackbox.Level.info, "INFO" },

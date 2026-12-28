@@ -48,7 +48,6 @@ fn levels(gpa: std.mem.Allocator, io: std.Io) !void {
     defer all.deinit();
     var console: blackbox.TextSink = .init(&out.writer, .{});
     var file: blackbox.TextSink = .init(&all.writer, .{});
-    // --- README:levels ---
     var logger: blackbox.Logger = try .init(gpa, &.{ &console.sink, &file.sink }, .{});
     defer logger.deinit(io);
 
@@ -60,8 +59,7 @@ fn levels(gpa: std.mem.Allocator, io: std.Io) !void {
 
     const log = logger.scoped(.http);
     if (log.enabled(.debug)) log.debug(io, "headers", .{ .bytes = 512 });
-    // --- README:levels ---
-    log.warn(io, "slow", .{});
+    log.at(@src()).warn(io, "slow", .{ .took_ms = 900 });
     logger.scoped(.db).err(io, "hidden", .{});
     if (std.mem.count(u8, out.written(), "\n") != 1) return error.Lines;
     if (std.mem.count(u8, all.written(), "\n") != 2) return error.Lines;
