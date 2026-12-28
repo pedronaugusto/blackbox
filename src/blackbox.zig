@@ -20,6 +20,8 @@ pub const Object = @import("encode.zig").Object;
 pub const List = @import("encode.zig").List;
 pub const TextSink = @import("sink/text.zig").TextSink;
 pub const Lines = @import("sink/Lines.zig");
+pub const LogFile = @import("sink/LogFile.zig");
+pub const Output = @import("sink/Output.zig");
 pub const std_log = @import("std_log.zig");
 
 /// What glint replaces in a program that imports blackbox: `std.log`'s default
@@ -45,6 +47,7 @@ test {
     _ = @import("Record.zig");
     _ = @import("queue.zig");
     _ = @import("sink/text.zig");
+    _ = @import("sink/input.zig");
     _ = Logger;
     _ = std_log;
 }

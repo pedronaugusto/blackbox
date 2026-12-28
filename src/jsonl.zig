@@ -14,113 +14,70 @@
 //! or as a field before it (a span given `status` twice), is written with a number after its name,
 //! `level_2` for a field `level`.
 //!
-//! The sink writes to any `*Io.Writer`, or to a file it opens and appends to, which `reopen` opens
-//! again by its path: logrotate's convention, where the file is renamed and the program told. Each time
-//! the sink hands on what its buffer holds, that goes to where the file ends then, under the file's
-//! advisory lock where one can be had: sinks of several programs may append to one file, and a file cut
-//! short goes on from its new end. A file whose last line is unfinished when the sink opens it, as a program
-//! that ended part way through a write leaves it, gets a line break first, so the sink's first record is a
-//! line of its own; one the sink may write but not read gets it whatever its last line. A record longer than
-//! the buffer goes out in parts, and another sink's may come between.
+//! The sink writes to any `*Io.Writer`, or to a file it opens and appends to, which it may rotate or open again
+//! after another program did (`blackbox.LogFile`).
 const std = @import("std");
 const aegis = @import("aegis");
 const almanac = @import("almanac");
 const blackbox = @import("blackbox");
 const strand = @import("strand");
-const input = @import("jsonl/input.zig");
 const Io = std.Io;
 const Sink = blackbox.Sink;
 const Record = blackbox.Record;
 
 /// Writes each record as one JSON object on a line of its own, to a writer or
-/// to a file it appends to and can open again after a log rotation.
+/// to a file it appends to.
 pub const JsonlSink = struct {
     sink: Sink = .{ .vtable = &vtable },
-    output: Output,
+    /// Where the lines go: a writer its caller keeps (`init`), or a file the sink opens by its path and appends
+    /// to (`open`).
+    output: blackbox.Output,
     options: Options,
-    /// Private: whether the last record's line broke off.
-    lines: blackbox.Lines = .{},
-    /// Set by `reopen` from any task; the next write, under the sink's lock, opens the file.
-    asked: aegis.Atomic(Asked) = .init(.no),
 
     pub const Options = struct {
         /// The zone times are written in; UTC when null.
         zone: ?*const almanac.TimeZone = null,
-    };
-
-    const Asked = enum(u8) { no, yes };
-
-    /// Where the sink writes: a writer its caller keeps (`init`), or a file the sink opens by its
-    /// path and appends to (`open`).
-    pub const Output = union(enum) {
-        writer: *Io.Writer,
-        file: Appended,
-    };
-
-    /// A file the sink opened and appends to.
-    pub const Appended = struct {
-        dir: aegis.own.Unowned(Io.Dir),
-        path: []const u8,
-        buffer: []u8,
-        state: State,
-
-        pub const State = union(enum) {
-            open: Opened,
-            /// Why the last open failed. The next record tries again.
-            failed: OpenError,
-            /// `deinit` closed it: every later record fails, and none opens the file again.
-            closed,
-        };
-    };
-
-    /// The file the sink has open, which it owns and closes, and the writer that appends to it.
-    pub const Opened = struct {
-        file: aegis.own.File,
-        writer: Io.File.Writer,
-        /// Private: whether the file held something when it was opened and the sink has handed it nothing
-        /// yet, so its last line may be unfinished. The first hand-off looks, under the file's lock.
-        joins: bool,
+        /// When the file `open` gives is changed for a new one; never when null. `init` takes none.
+        rotation: ?blackbox.LogFile.Rotation = null,
     };
 
     /// What opening the file fails with.
-    pub const OpenError = Io.File.OpenError || Io.File.LengthError || Io.File.Writer.SeekError;
+    pub const OpenError = blackbox.LogFile.OpenError;
 
     const vtable: Sink.VTable = .{ .write = write, .flush = flushSink };
 
     /// A sink writing to `writer`, which its caller keeps. The logger flushes it after each turn of
     /// the drain and each record rendered at the call.
     pub fn init(writer: *Io.Writer, options: Options) JsonlSink {
-        return .{ .output = .{ .writer = writer }, .options = options };
+        aegis.assert.invariant(options.rotation == null, "blackbox: a sink over a writer has no file to rotate");
+        return .{ .output = .init(writer), .options = options };
     }
 
     /// A sink appending to the file at `path` in `dir`, created if it is not there, through
     /// `buffer`. `dir`, `path` and `buffer` are the caller's and outlive the sink; `deinit` closes
     /// the file. The sink is used where it was made: it holds the file's writer.
     pub fn open(io: Io, dir: Io.Dir, path: []const u8, buffer: []u8, options: Options) OpenError!JsonlSink {
-        return .{
-            .output = .{ .file = .{ .dir = .of(dir), .path = path, .buffer = buffer, .state = .{ .open = try append(io, dir, path, buffer) } } },
-            .options = options,
-        };
+        return .{ .output = try .open(io, dir, path, buffer, options.rotation), .options = options };
     }
 
-    /// Asks the sink to close its file and open its path again before its next record: after the
-    /// file was renamed for rotation. Any task may ask; a sink writing to a writer has nothing to
+    /// Asks the sink to close its file and open its path again before its next record: after another program
+    /// renamed the file. Any task may ask; a sink writing to a writer has nothing to
     /// open, and ignores it, as a closed one does.
     pub fn reopen(self: *JsonlSink) void {
-        self.asked.store(.yes, .release);
+        self.output.reopen();
     }
 
     /// Why the file's last open failed, while it has none open: its records fail and are counted
     /// (`Logger.sinkStatus`) until an open succeeds, which each record tries. Read while nothing logs to
     /// the sink: a queued logger is stopped first. `Logger.sinkStatus` is for a program still logging.
     pub fn openFailure(self: *const JsonlSink) ?OpenError {
-        return switch (self.output) {
-            .writer => null,
-            .file => |*f| switch (f.state) {
-                .failed => |err| err,
-                .open, .closed => null,
-            },
-        };
+        return self.output.openFailure();
+    }
+
+    /// Why the file is not rotated, or an old one not deleted, since that last went well. Read as `openFailure`
+    /// is.
+    pub fn rotationFailure(self: *const JsonlSink) ?blackbox.LogFile.RotateError {
+        return self.output.rotationFailure();
     }
 
     /// Hands what the sink holds to the file or the writer. A queued logger is stopped first. With no
@@ -128,167 +85,28 @@ pub const JsonlSink = struct {
     pub fn flush(self: *JsonlSink, io: Io) Io.Writer.Error!void {
         // Each writer holds its own `Io`.
         _ = io;
-        switch (self.output) {
-            .writer => |w| try w.flush(),
-            .file => |*f| switch (f.state) {
-                .open => |*o| try o.writer.interface.flush(),
-                .failed, .closed => {},
-            },
-        }
+        return self.output.flush();
     }
 
     /// Writes what is left as best it can, then closes the file. A sink over a writer only flushes it.
     /// Called once the logger no longer writes to it: a record that comes after fails, is counted, and
     /// does not open the file again.
     pub fn deinit(self: *JsonlSink, io: Io) void {
-        // glint-ignore: Z026 -- `flush` is where a program reads this error; the file closes all the same
-        self.flush(io) catch |err| switch (err) {
-            error.WriteFailed => {},
-        };
-        switch (self.output) {
-            .writer => {},
-            .file => |*f| {
-                switch (f.state) {
-                    .open => |*o| o.file.deinit(io),
-                    .failed, .closed => {},
-                }
-                f.state = .closed;
-            },
-        }
+        self.output.deinit(io);
     }
 
     fn write(sink: *Sink, io: Io, record: *const Record) Sink.WriteError!void {
-        const self: *JsonlSink = @fieldParentPtr("sink", sink);
-        try self.lines.write(try self.target(io), Line{ .record = record, .options = self.options });
+        const self: *JsonlSink = @alignCast(@fieldParentPtr("sink", sink));
+        try self.output.write(io, record.at, Line{ .record = record, .options = self.options });
     }
 
     /// The logger's flush. A file that is not open has nothing to hand on: a failed open, or a write
     /// after the close, is that write's failure, counted once.
     fn flushSink(sink: *Sink, io: Io) Sink.WriteError!void {
-        const self: *JsonlSink = @fieldParentPtr("sink", sink);
+        const self: *JsonlSink = @alignCast(@fieldParentPtr("sink", sink));
         try self.flush(io);
     }
-
-    /// Where a record goes now: the file opened again first if that was asked, or if the last open
-    /// failed. A closed file stays closed.
-    fn target(self: *JsonlSink, io: Io) Io.Writer.Error!*Io.Writer {
-        switch (self.output) {
-            .writer => |w| return w,
-            .file => |*f| {
-                const asked = self.asked.swap(.no, .acq_rel) == .yes;
-                // What the old file holds unwritten goes to it before it closes; a failure there
-                // loses that, fails this record so it is counted, and the new file still opens.
-                const flushed: Io.Writer.Error!void = switch (f.state) {
-                    .closed => return error.WriteFailed,
-                    .failed => {},
-                    .open => |*o| if (asked) closeFile(o, io) else return &o.writer.interface,
-                };
-                const opened = append(io, f.dir.get(), f.path, f.buffer) catch |err| {
-                    f.state = .{ .failed = err };
-                    return error.WriteFailed;
-                };
-                // A line that broke off is the old file's. Where the path names that one still, the first
-                // hand-off sees how it ends, as it does for any file.
-                self.lines.torn = false;
-                f.state = .{ .open = opened };
-                try flushed;
-                return &f.state.open.writer.interface;
-            },
-        }
-    }
 };
-
-/// Flushes and closes a file; it is closed either way, and the caller sets the sink's next state.
-fn closeFile(o: *JsonlSink.Opened, io: Io) Io.Writer.Error!void {
-    defer o.file.deinit(io);
-    return o.writer.interface.flush();
-}
-
-/// The file at `path`, created if it is not there, owned, with a writer that appends to it.
-fn append(io: Io, dir: Io.Dir, path: []const u8, buffer: []u8) JsonlSink.OpenError!JsonlSink.Opened {
-    var file = try dir.createFile(io, path, .{ .truncate = false });
-    errdefer file.close(io);
-    const joins = try file.length(io) != 0;
-    if (joins) if (try openReadable(io, dir, path)) |readable| {
-        file.close(io);
-        file = readable;
-    };
-    var w = file.writer(io, buffer);
-    try w.seekToUnbuffered(try file.length(io));
-    w.interface.vtable = &.{ .drain = drainAtEnd };
-    return .{ .file = .init(file), .writer = w, .joins = joins };
-}
-
-/// The file at `path` open to be read as well as written, or null where it cannot be, or is no regular
-/// file: a pipe open both ways never tells its writer that the reader went.
-fn openReadable(io: Io, dir: Io.Dir, path: []const u8) Io.Cancelable!?Io.File {
-    const file = dir.createFile(io, path, .{ .read = true, .truncate = false }) catch |err| switch (err) {
-        error.Canceled => |e| return e,
-        else => return null,
-    };
-    errdefer file.close(io);
-    const kind: Io.File.Kind = if (file.stat(io)) |stat| stat.kind else |err| switch (err) {
-        error.Canceled => |e| return e,
-        else => .unknown,
-    };
-    if (kind == .file) return file;
-    file.close(io);
-    return null;
-}
-
-/// `Io.File.Writer.drain` at the file's end as it is now, whoever wrote there or cut it short. The
-/// file's lock keeps every other sink out until what goes there is written.
-fn drainAtEnd(io_w: *Io.Writer, data: []const []const u8, splat: usize) Io.Writer.Error!usize {
-    const w: *Io.File.Writer = @alignCast(@fieldParentPtr("interface", io_w));
-    switch (w.mode) {
-        .positional, .positional_simple => {},
-        // A pipe or a terminal has no positions: what is written comes after what was.
-        .streaming, .streaming_simple, .failure => return Io.File.Writer.drain(io_w, data, splat),
-    }
-    const locked = if (w.file.lock(w.io, .exclusive)) |_| true else |err| switch (err) {
-        // Where no lock can be had, on a system without them or a network's file with no lock service,
-        // the record is written all the same, at the end as it is.
-        error.FileLocksUnsupported, error.SystemResources => false,
-        else => |e| {
-            w.err = e;
-            return error.WriteFailed;
-        },
-    };
-    defer if (locked) w.file.unlock(w.io);
-    w.pos = w.file.length(w.io) catch |err| switch (err) {
-        // A stream has no length: what is written comes after what was.
-        error.Streaming => return Io.File.Writer.drain(io_w, data, splat),
-        else => |e| {
-            w.err = e;
-            return error.WriteFailed;
-        },
-    };
-    const opened: *JsonlSink.Opened = @alignCast(@fieldParentPtr("writer", w));
-    if (opened.joins) try endLastLine(opened);
-    return Io.File.Writer.drain(io_w, data, splat);
-}
-
-/// Ends the last line of a file that held something when it was opened, if it is unfinished or cannot be
-/// read, before the sink's first goes after it. The writer is at the file's end.
-fn endLastLine(o: *JsonlSink.Opened) Io.Writer.Error!void {
-    const w = &o.writer;
-    const ended = w.pos == 0 or (input.endsInBreak(w.file, w.io, w.pos) catch |e| {
-        w.err = e;
-        return error.WriteFailed;
-    });
-    if (!ended) {
-        const n = w.file.writePositional(w.io, &.{"\n"}, w.pos) catch |err| switch (err) {
-            // A pipe has no last line to end.
-            error.Unseekable => 0,
-            else => |e| {
-                w.err = e;
-                return error.WriteFailed;
-            },
-        };
-        w.pos += n;
-    }
-    o.joins = false;
-}
 
 /// A record as the line `render` writes.
 const Line = struct {

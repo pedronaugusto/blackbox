@@ -147,6 +147,26 @@ it is in, then renders what the queues hold at that moment. Under `.sync`, `star
 a program that picks delivery from its configuration calls it either way. A program that wants the
 drain on a task of its own runs `Logger.drain` there and ends it before `deinit`.
 
+### Files
+
+`TextSink.open` and `JsonlSink.open` append to a file, at its end as it is each time and under its advisory
+lock where one can be had, so several programs may append to one. A file whose last line is unfinished when it
+is opened, after a crash, gets a line break before the first record. `rotation` changes the file for a new one
+at a size, a period or both:
+
+```zig
+var buffer: [4096]u8 = undefined;
+var text: blackbox.TextSink = try .open(io, logs, "app.log", &buffer, .{
+    .rotation = .{ .size = .literal("64MiB"), .every = .literal("24h"), .keep = 7 },
+});
+defer text.deinit(io);
+```
+
+The records always go to `app.log`; an old file is `app.log.0000000042`, numbered in order. No line is cut or
+lost at the change, also when the program ends in the middle of it, and only a file with such a name is ever
+deleted. Where the change fails the sink writes on in the file it has (`rotationFailure`). `reopen` is for a
+file another program renames, as logrotate does.
+
 ### JSON Lines
 
 `blackbox_jsonl` (made by `jsonl` in blackbox's `build.zig`, over strand) writes each record as one
@@ -154,10 +174,8 @@ JSON object on one line, in the shape Go's `slog` JSON handler writes: `time`, `
 `msg`, the fields as members, then `trace` and `span`. Whatever bytes a field holds, the line is
 JSON (bytes that are not UTF-8 become U+FFFD), and a text the record's limit cut ends in `…`. A field
 named as a member the record has already is written with a number after its name (`level_2`). The
-sink writes to any `*std.Io.Writer`, or appends to a file it opens again on `reopen`, for
-logrotate's rename-and-signal convention. It writes at the file's end as it is each time, under the
-file's advisory lock where one can be had, so several programs may append to one file. A file whose
-last line is unfinished when it is opened, after a crash, gets a line break before the first record.
+sink writes to any `*std.Io.Writer`, or appends to a [file](#files), with `rotation` or with `reopen` for
+logrotate's rename-and-signal convention.
 `flush` hands on what the sink holds and returns the write's error; `deinit` writes what is left as
 best it can and closes the file, and a record that comes after fails and is counted:
 
@@ -224,8 +242,7 @@ logger (`Logger.sinkStatus`). The sink's two are read while nothing logs to it; 
   `traceparent` header, nor exports OTLP.
 - It keeps no metrics: a count or a timing is a field of a record.
 - It neither samples nor limits rates: levels and scopes filter.
-- It rotates no file by size or time: `reopen` follows an external rotation, and a chronicle journal
-  is kept in segments.
+- It compresses no old file and sends none away.
 - It reads no log back, and no environment: the text sink's colour is the caller's to choose.
 - It does not build for 32-bit x86.
 

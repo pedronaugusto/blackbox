@@ -547,7 +547,7 @@ test "jsonl: flush hands the file what the sink holds, and deinit writes what is
     try sink.sink.write(io, &record);
     sink.deinit(io);
     try expect.equal(@as(usize, 2), try linesOf(tmp.dir, "app.jsonl"));
-    try testing.expect(sink.output.file.state == .closed);
+    try testing.expect(sink.output.to.file.state == .closed);
 }
 
 test "jsonl: flush returns the writer's error, and deinit over a writer only flushes it" {

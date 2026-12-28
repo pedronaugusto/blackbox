@@ -12,22 +12,23 @@
 //! line. A text the record's limit cut is followed by `…`, a value's after its quotes. Colour is the
 //! caller's terminal mode; blackbox reads no environment.
 const std = @import("std");
+const aegis = @import("aegis");
 const almanac = @import("almanac");
 const Sink = @import("../Sink.zig");
-const Lines = @import("Lines.zig");
+const Output = @import("Output.zig");
+const LogFile = @import("LogFile.zig");
 const Record = @import("../Record.zig");
 const encode = @import("../encode.zig");
 const ids = @import("../ids.zig");
 const Terminal = std.Io.Terminal;
 
 /// Writes each record as one line for a person to read, in colour where the
-/// terminal takes it. The writer is the caller's, and outlives the sink.
+/// terminal takes it: to a writer of the caller's (`init`), or to a file it
+/// opens and appends to (`open`).
 pub const TextSink = struct {
     sink: Sink = .{ .vtable = &vtable },
-    writer: *std.Io.Writer,
+    output: Output,
     options: Options,
-    /// Private: whether the last record's line broke off.
-    lines: Lines = .{},
 
     pub const Options = struct {
         /// `std.Io.Terminal.Mode.detect(io, file, NO_COLOR, CLICOLOR_FORCE)` with the environment the
@@ -35,30 +36,69 @@ pub const TextSink = struct {
         color: Terminal.Mode = .no_color,
         /// The zone times are written in; UTC when null.
         zone: ?*const almanac.TimeZone = null,
+        /// When the file `open` gives is changed for a new one; never when null. `init` takes none.
+        rotation: ?LogFile.Rotation = null,
     };
 
-    const vtable: Sink.VTable = .{ .write = write, .flush = flush };
+    const vtable: Sink.VTable = .{ .write = write, .flush = flushSink };
 
+    /// A sink writing to `writer`, which its caller keeps and which outlives it, flushed after each record.
     pub fn init(writer: *std.Io.Writer, options: Options) TextSink {
-        return .{ .writer = writer, .options = options };
+        aegis.assert.invariant(options.rotation == null, "blackbox: a sink over a writer has no file to rotate");
+        return .{ .output = .init(writer), .options = options };
+    }
+
+    /// A sink appending to the file at `path` in `dir`, made if it is not there, through `buffer`. The three
+    /// are the caller's and outlive the sink, which is used where it was made. The logger flushes it after
+    /// each turn of the drain and each record rendered at the call; `deinit` closes the file.
+    pub fn open(io: std.Io, dir: std.Io.Dir, path: []const u8, buffer: []u8, options: Options) LogFile.OpenError!TextSink {
+        return .{ .output = try .open(io, dir, path, buffer, options.rotation), .options = options };
+    }
+
+    /// Hands what the sink holds to the writer's own place or the file, and gives its error. A queued logger is
+    /// stopped first.
+    pub fn flush(self: *TextSink) std.Io.Writer.Error!void {
+        return self.output.flush();
+    }
+
+    /// Writes what is left as best it can, then closes a file. Called once the logger no longer writes to the
+    /// sink: a record that comes after fails and is counted.
+    pub fn deinit(self: *TextSink, io: std.Io) void {
+        self.output.deinit(io);
+    }
+
+    /// Asks the sink to open its path again before its next record, after another program renamed the file. Any
+    /// task may ask.
+    pub fn reopen(self: *TextSink) void {
+        self.output.reopen();
+    }
+
+    /// Why the file's last open failed, while none is open. Read while nothing logs to the sink.
+    pub fn openFailure(self: *const TextSink) ?LogFile.OpenError {
+        return self.output.openFailure();
+    }
+
+    /// Why the file is not rotated, or an old one not deleted, since that last went well. Read while nothing logs
+    /// to the sink.
+    pub fn rotationFailure(self: *const TextSink) ?LogFile.RotateError {
+        return self.output.rotationFailure();
     }
 
     fn write(sink: *Sink, io: std.Io, record: *const Record) Sink.WriteError!void {
-        _ = io;
-        const self: *TextSink = @fieldParentPtr("sink", sink);
+        const self: *TextSink = @alignCast(@fieldParentPtr("sink", sink));
         const whole: Line = .{ .record = record, .options = self.options };
         switch (self.options.color) {
-            .no_color, .escape_codes => try self.lines.write(self.writer, whole),
+            .no_color, .escape_codes => try self.output.write(io, record.at, whole),
             // Its colours are set on the console between a line's parts.
-            .windows_api => try self.lines.writeThrough(self.writer, whole),
+            .windows_api => try self.output.writeThrough(io, record.at, whole),
         }
-        try self.writer.flush();
+        if (self.output.to == .writer) try self.output.flush();
     }
 
-    fn flush(sink: *Sink, io: std.Io) Sink.WriteError!void {
+    fn flushSink(sink: *Sink, io: std.Io) Sink.WriteError!void {
         _ = io;
-        const self: *TextSink = @fieldParentPtr("sink", sink);
-        try self.writer.flush();
+        const self: *TextSink = @alignCast(@fieldParentPtr("sink", sink));
+        try self.output.flush();
     }
 };
 

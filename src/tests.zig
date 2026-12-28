@@ -6,4 +6,5 @@ test {
     _ = @import("testing/levels_test.zig");
     _ = @import("testing/encode_test.zig");
     _ = @import("testing/lines_test.zig");
+    _ = @import("testing/rotation_test.zig");
 }
