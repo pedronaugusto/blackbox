@@ -1,4 +1,4 @@
-//! The core: a run-time level, sinks, and delivery, synchronous or queued.
+//! The core: run-time levels, sinks, and delivery, synchronous or queued.
 //!
 //! Synchronous delivery encodes a record into the core's scratch buffer and renders it to each
 //! sink at the call. Queued delivery copies the encoded record into a bounded ring, the shared
@@ -24,6 +24,8 @@ const Allocator = std.mem.Allocator;
 const aegis = @import("aegis");
 const almanac = @import("almanac");
 const Level = @import("level.zig").Level;
+const Levels = @import("Levels.zig");
+const Filter = @import("Filter.zig");
 const ids = @import("ids.zig");
 const Site = @import("Site.zig");
 const Sink = @import("Sink.zig");
@@ -32,8 +34,13 @@ const encode = @import("encode.zig");
 const queue = @import("queue.zig");
 
 pub const Options = struct {
+    /// The lowest level written, in every scope and to every sink. `Logger.setLevels` gives a scope a level
+    /// of its own, and `Logger.setSinkLevels` a sink.
     level: Level = .info,
     delivery: Delivery = .sync,
+    /// The most scopes with a level of their own at once, for the logger and for each sink: eight bytes
+    /// apiece, taken at `init`.
+    max_scope_levels: u16 = 32,
     /// A record's most bytes: longer texts are cut, and fields that do not fit even so left out, the
     /// record counted as cut. At least 1 KiB.
     max_record: aegis.units.Bytes(u32) = .literal("16KiB"),
@@ -91,9 +98,33 @@ const Health = enum(u8) { healthy, failing, recovering };
 /// Whether a sink holds a record of blackbox's own, written since it was last flushed.
 const Own = enum(u8) { none, unflushed };
 
-/// A sink and its record of failures.
+/// What a call compares its level with: the lowest level some scope and some sink let through, doubled, and
+/// one more where a call at that level or above still has to be looked up (`admits`). A record is off by one
+/// load, one compare and one branch whatever is set.
+const Gate = enum(u8) {
+    _,
+
+    fn of(lowest: Filter.Threshold, looks_up: bool) Gate {
+        return @fromBackingInt((@backingInt(lowest) * 2) + @intFromBool(looks_up));
+    }
+
+    /// Whether a record at `level` may be written. Of a gate twice some threshold, or one more, twice the
+    /// level and one more is at least that only where the level is at least the threshold.
+    inline fn opens(gate: Gate, level: Level) bool {
+        return (@backingInt(level) * 2) + 1 >= @backingInt(gate);
+    }
+
+    inline fn looksUp(gate: Gate) bool {
+        return @backingInt(gate) & 1 != 0;
+    }
+};
+
+/// A sink, its levels and its record of failures.
 const Slot = struct {
     sink: aegis.BlockingGuarded(*Sink),
+    filter: Filter,
+    /// Its filter's gate: what a record is compared with as it is rendered.
+    gate: aegis.Atomic(Gate),
     failures: aegis.Atomic(Records) = .init(.fromRaw(0)),
     first: aegis.Atomic(ErrorCode) = .init(.none),
     health: aegis.Atomic(Health) = .init(.healthy),
@@ -130,7 +161,13 @@ const Source = struct {
 gpa: Allocator,
 slots: []Slot,
 options: Options,
-level: aegis.Atomic(Level),
+/// What a call reads.
+gate: aegis.Atomic(Gate),
+filter: Filter,
+/// Taken by a change of levels, never by a call.
+changing: aegis.Guarded(void) = .init({}),
+/// The filters' cells, the core's and then each slot's.
+cells: []Filter.Storage,
 scratch: aegis.BlockingGuarded([]u8),
 shared: aegis.BlockingGuarded(Shared),
 consumer: aegis.BlockingGuarded(Consumer),
@@ -148,7 +185,14 @@ pub fn init(gpa: Allocator, sinks: []const *Sink, options: Options) error{OutOfM
     aegis.assert.invariant(options.max_record.compare(.literal("1KiB")) != .lt, "blackbox: max_record is at least 1 KiB");
     const slots = try gpa.alloc(Slot, sinks.len);
     errdefer gpa.free(slots);
-    for (slots, sinks) |*slot, sink| slot.* = .{ .sink = .init(sink) };
+    const each: usize = options.max_scope_levels;
+    const cells = try gpa.alloc(Filter.Storage, each * (sinks.len + 1));
+    errdefer gpa.free(cells);
+    for (slots, sinks, 1..) |*slot, sink, i| slot.* = .{
+        .sink = .init(sink),
+        .filter = .init(cells[i * each ..][0..each], .trace),
+        .gate = .init(.of(.of(.trace), false)),
+    };
     const scratch = try gpa.alloc(u8, options.max_record.raw());
     errdefer gpa.free(scratch);
     const queue_bytes: usize = switch (options.delivery) {
@@ -166,7 +210,9 @@ pub fn init(gpa: Allocator, sinks: []const *Sink, options: Options) error{OutOfM
         .gpa = gpa,
         .slots = slots,
         .options = options,
-        .level = .init(options.level),
+        .gate = .init(.of(.of(options.level), false)),
+        .filter = .init(cells[0..each], options.level),
+        .cells = cells,
         .scratch = .init(scratch),
         .shared = .init(.{ .bytes = ring }),
         .consumer = .init(.{ .local = local, .sources = sources }),
@@ -187,11 +233,65 @@ pub fn deinit(core: *Core, io: Io) void {
     core.gpa.free(consumer.local);
     core.gpa.free(core.scratch.teardown().*);
     core.gpa.free(core.slots);
+    core.gpa.free(core.cells);
     core.* = undefined;
 }
 
-pub fn setLevel(core: *Core, level: Level) void {
-    core.level.store(level, .monotonic);
+/// Changes the logger's levels, or sink `index`'s. A call meanwhile finds each scope at its old level or its
+/// new one.
+pub fn setLevels(core: *Core, sink: ?usize, levels: Levels) error{TooManyScopes}!void {
+    var changing = core.changing.acquire();
+    defer changing.deinit();
+    const filter = if (sink) |index| &core.slots[index].filter else &core.filter;
+    try filter.set(levels);
+    if (sink) |index| {
+        const extent = filter.extent();
+        core.slots[index].gate.store(.of(extent.lowest, extent.scoped), .monotonic);
+    }
+    core.gate.store(core.gateNow(), .monotonic);
+}
+
+/// The calls' gate for the filters as they are: a record passes the logger's and some sink's, so it is at the
+/// lowest either lets through at least. With no scope apart that is the whole answer.
+fn gateNow(core: *const Core) Gate {
+    const own = core.filter.extent();
+    var lowest = own.lowest;
+    var looks_up = own.scoped;
+    if (core.slots.len > 0) {
+        var sinks: Filter.Threshold = .off;
+        for (core.slots) |*slot| {
+            const extent = slot.filter.extent();
+            sinks = sinks.lower(extent.lowest);
+            looks_up = looks_up or extent.scoped;
+        }
+        lowest = lowest.higher(sinks);
+    }
+    return .of(lowest, looks_up);
+}
+
+/// Whether a record at `level` in `scope` is written, as things are now: the one answer for a call that logs
+/// and for one that asks.
+pub inline fn admits(core: *const Core, level: Level, scope: []const u8) bool {
+    const gate = core.gate.load(.monotonic);
+    if (!gate.opens(level)) return false;
+    if (!gate.looksUp()) return true;
+    return core.admitsIn(level, scope);
+}
+
+/// The answer where a scope has a level of its own: the logger's for the scope, then any sink's.
+fn admitsIn(core: *const Core, level: Level, scope: []const u8) bool {
+    @branchHint(.unlikely);
+    const key: Filter.Key = .of(scope);
+    if (!core.filter.thresholdOf(key).passes(level)) return false;
+    for (core.slots) |*slot| if (slot.filter.thresholdOf(key).passes(level)) return true;
+    return core.slots.len == 0;
+}
+
+/// Whether a sink's own levels take a record.
+fn takes(slot: *const Slot, level: Level, scope: []const u8) bool {
+    const gate = slot.gate.load(.monotonic);
+    if (!gate.opens(level)) return false;
+    return !gate.looksUp() or slot.filter.thresholdOf(.of(scope)).passes(level);
 }
 
 /// A ring of a task's own, of `capacity` bytes (at least twice `max_record`, which a smaller one is
@@ -249,10 +349,13 @@ pub const Context = struct {
     scope: ?[]const u8 = null,
 };
 
-/// One call: its record encoded and delivered, if its level passes the core's.
+/// One call: its record encoded and delivered, if its level is on.
 pub fn emit(target: Target, io: Io, site: *const Site, context: Context, fields: anytype) void {
     const core = target.of();
-    if (!site.level.passes(core.level.load(.monotonic))) return;
+    // `admits`, its scope looked at only where the gate asks for it.
+    const gate = core.gate.load(.monotonic);
+    if (!gate.opens(site.level)) return;
+    if (gate.looksUp() and !core.admitsIn(site.level, context.scope orelse site.scope)) return;
     const protection = io.swapCancelProtection(.blocked);
     defer _ = io.swapCancelProtection(protection);
     const head: Record.Head = .{ .site = site, .at = almanac.now(io), .trace = context.trace, .span = context.span, .scope = context.scope };
@@ -649,7 +752,7 @@ fn renderInternal(core: *Core, io: Io, site: *const Site, fields: anytype, skip:
     Record.writeHeader(bytes[0..Record.header_bytes], .{ .site = site, .at = almanac.now(io) }, Record.header_bytes + p.used, p.count);
     const record = Record.read(&bytes);
     for (core.slots, 0..) |*slot, i| {
-        if (skip == i) continue;
+        if (skip == i or !takes(slot, site.level, site.scope)) continue;
         var sink = slot.sink.acquireUncancelable(io);
         defer sink.deinit(io);
         slot.own.store(.unflushed, .monotonic);
@@ -657,9 +760,10 @@ fn renderInternal(core: *Core, io: Io, site: *const Site, fields: anytype, skip:
     }
 }
 
-/// Renders a record to every sink, each under its own lock.
+/// Renders a record to every sink whose levels take it, each under its own lock.
 pub fn renderAll(core: *Core, io: Io, record: *const Record) void {
     for (core.slots) |*slot| {
+        if (!takes(slot, record.level, record.scope)) continue;
         const result = blk: {
             var sink = slot.sink.acquireUncancelable(io);
             defer sink.deinit(io);

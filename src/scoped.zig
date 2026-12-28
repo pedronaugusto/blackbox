@@ -32,6 +32,13 @@ pub fn Scoped(comptime scope: @EnumLiteral()) type {
             s.log(io, .err, message, fields);
         }
 
+        /// Whether a record at `level` would be written now: what the calls ask themselves, for a program
+        /// that gathers its fields only then. False at compile time below the scope's floor.
+        pub fn enabled(s: @This(), comptime level: Level) bool {
+            if (comptime !level.passes(floor)) return false;
+            return s.target.of().admits(level, @tagName(scope));
+        }
+
         /// A record at `level`, unless the scope's compile-time floor is above it. A field's `format`
         /// runs inside the call, with the logger locked: it must not log to that logger, itself or
         /// through `std.log` routed there.

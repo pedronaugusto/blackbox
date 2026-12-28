@@ -1,4 +1,4 @@
-//! The logger: a run-time level, sinks, and delivery, synchronous or queued (Core.zig holds the
+//! The logger: run-time levels, sinks, and delivery, synchronous or queued (Core.zig holds the
 //! machinery). A logger does not move once a drain or a producer holds it.
 //!
 //! Queued delivery needs a drain. `start` runs it on a task the logger owns, which `stop` or
@@ -9,6 +9,7 @@ const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const aegis = @import("aegis");
 const Level = @import("level.zig").Level;
+const Levels = @import("Levels.zig");
 const Sink = @import("Sink.zig");
 const Core = @import("Core.zig");
 const Producer = @import("Producer.zig");
@@ -73,8 +74,27 @@ pub fn scoped(logger: *Logger, comptime scope: @EnumLiteral()) scoped_.Scoped(sc
     return .{ .target = .{ .core = &logger.core } };
 }
 
+/// The lowest level written from now on, in every scope: `setLevels` with no scope apart.
 pub fn setLevel(logger: *Logger, level: Level) void {
-    logger.core.setLevel(level);
+    logger.core.setLevels(null, .{ .default = level }) catch |err| switch (err) {
+        error.TooManyScopes => aegis.assert.never("blackbox: no scope was named"),
+    };
+}
+
+/// The levels written from now on, by scope; a scope they do not name has the level they give for every
+/// scope. Any task may change them while others log: no call waits for it, and a call at that moment finds each
+/// scope at its old level or its new one. `levels` is not kept. More scopes than `Options.max_scope_levels`
+/// are refused, and nothing is changed. The compile-time floors stand below them all.
+pub fn setLevels(logger: *Logger, levels: Levels) error{TooManyScopes}!void {
+    return logger.core.setLevels(null, levels);
+}
+
+/// The levels sink `index` takes from now on, of what the logger's levels let through; every one until this
+/// is called. A record no sink takes costs its call no more than one that is off. A queued record is judged
+/// as it is rendered.
+pub fn setSinkLevels(logger: *Logger, index: usize, levels: Levels) error{TooManyScopes}!void {
+    aegis.assert.invariant(index < logger.core.slots.len, "blackbox: the logger has no sink of this index");
+    return logger.core.setLevels(index, levels);
 }
 
 /// A ring of the calling task's own, of `capacity` bytes (at least twice `max_record`, which a

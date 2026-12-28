@@ -21,7 +21,7 @@ Out, by decision:
 - A level above `err`: a log call never ends the program, so `fatal` and `panic` would name what the caller
   does next.
 - A pattern language for a line's layout: the text sink takes the columns it writes, in order, and any other
-  shape is a sink, forty lines of code.
+  shape is a sink of the program's own.
 - Tail sampling, a trace kept for how it ended: that is a collector's, which sees the whole trace.
 - journald's socket, macOS's unified log and the Windows event log. journald takes datagrams on a Unix
   socket, which `std.Io` has not; the other two are system calls outside `std.Io`, the first with a format
@@ -93,7 +93,7 @@ is set is the scope looked up: in a table of 64-bit cells, each a hash of a scop
 with plain loads. A change writes cells and then the gate under a lock that only changes take, so each scope
 is at its old level or its new one and no call waits. A sink's levels are looked at as the record is rendered,
 a byte beside the lock taken for that sink; the gate already leaves out what no sink takes. A scope is told by
-56 bits of a hash, so a program with two scopes that share them, one chance in 10^16, gives them one level.
+56 bits of a hash, so two scopes that share all of them, a chance of one in 2^56, would have one level.
 
 **A limit on a callsite** (`Options.limit`) and **records kept for an error** (`Options.keep`) are answers to
 the same question, behind the same bit. The limit writes a callsite's first few records in a period, then one

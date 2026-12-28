@@ -60,6 +60,27 @@ span.end(io);
 ```
 <!-- END GENERATED -->
 
+Levels by scope and by sink, changed at any time by any task: no call waits for a change, and one that is
+off costs a load and a branch. `parse` reads them from text, and names the part it refuses:
+
+<!-- BEGIN GENERATED zig build docs -- levels -->
+```zig
+const blackbox = @import("blackbox");
+
+var logger: blackbox.Logger = try .init(gpa, &.{ &console.sink, &file.sink }, .{});
+defer logger.deinit(io);
+
+// From a setting, at the start or while the program logs.
+var scopes: [8]blackbox.Levels.Scope = undefined;
+try logger.setLevels(try .parse("info,http=debug,db=off", &scopes, null));
+// The first sink takes warnings and errors alone.
+try logger.setSinkLevels(0, .{ .default = .warn });
+
+const log = logger.scoped(.http);
+if (log.enabled(.debug)) log.debug(io, "headers", .{ .bytes = 512 });
+```
+<!-- END GENERATED -->
+
 `std.log` routed through the logger, so a library's records reach the same sinks (the program sets
 `pub const std_options: std.Options = .{ .logFn = blackbox.std_log.logFn };`; std's `log_level` and
 `log_scope_levels` are blackbox's compile-time floors too, and std's `log_level` is `info` in a release build,

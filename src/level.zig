@@ -36,6 +36,17 @@ pub const Level = enum(u8) {
         };
     }
 
+    /// The level a word names, in either case: a level's own name, or `warning` and `error` as other loggers
+    /// spell theirs; null for any other word.
+    pub fn parse(word: []const u8) ?Level {
+        for (std.enums.values(Level)) |level| {
+            if (std.ascii.eqlIgnoreCase(word, level.name())) return level;
+        }
+        if (std.ascii.eqlIgnoreCase(word, "warning")) return .warn;
+        if (std.ascii.eqlIgnoreCase(word, "error")) return .err;
+        return null;
+    }
+
     /// The level's name as it is here, `info`. The JSON Lines sink writes `slog`'s, `INFO`.
     pub fn name(level: Level) []const u8 {
         return @tagName(level);

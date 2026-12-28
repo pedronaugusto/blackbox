@@ -37,7 +37,34 @@ pub fn main(init: std.process.Init) !void {
     // --- README:std-log ---
 
     if (std.mem.count(u8, out.written(), "\n") != 4) return error.Lines;
+    try levels(gpa, io);
     try queued(gpa, io);
+}
+
+fn levels(gpa: std.mem.Allocator, io: std.Io) !void {
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    var all: std.Io.Writer.Allocating = .init(gpa);
+    defer all.deinit();
+    var console: blackbox.TextSink = .init(&out.writer, .{});
+    var file: blackbox.TextSink = .init(&all.writer, .{});
+    // --- README:levels ---
+    var logger: blackbox.Logger = try .init(gpa, &.{ &console.sink, &file.sink }, .{});
+    defer logger.deinit(io);
+
+    // From a setting, at the start or while the program logs.
+    var scopes: [8]blackbox.Levels.Scope = undefined;
+    try logger.setLevels(try .parse("info,http=debug,db=off", &scopes, null));
+    // The first sink takes warnings and errors alone.
+    try logger.setSinkLevels(0, .{ .default = .warn });
+
+    const log = logger.scoped(.http);
+    if (log.enabled(.debug)) log.debug(io, "headers", .{ .bytes = 512 });
+    // --- README:levels ---
+    log.warn(io, "slow", .{});
+    logger.scoped(.db).err(io, "hidden", .{});
+    if (std.mem.count(u8, out.written(), "\n") != 1) return error.Lines;
+    if (std.mem.count(u8, all.written(), "\n") != 2) return error.Lines;
 }
 
 fn queued(gpa: std.mem.Allocator, io: std.Io) !void {

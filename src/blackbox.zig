@@ -3,6 +3,7 @@
 const std = @import("std");
 
 pub const Level = @import("level.zig").Level;
+pub const Levels = @import("Levels.zig");
 pub const TraceId = @import("ids.zig").TraceId;
 pub const SpanId = @import("ids.zig").SpanId;
 pub const Logger = @import("Logger.zig");
@@ -33,6 +34,8 @@ pub const lint_rules = .{
 
 test {
     _ = @import("level.zig");
+    _ = @import("Levels.zig");
+    _ = @import("Filter.zig");
     _ = @import("options.zig");
     _ = @import("ids.zig");
     _ = @import("Site.zig");

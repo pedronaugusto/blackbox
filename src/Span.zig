@@ -110,6 +110,12 @@ pub fn err(span: *const Span, io: Io, comptime message: []const u8, fields: anyt
     span.log(io, .err, message, fields);
 }
 
+/// Whether a record at `level` logged through the span would be written now.
+pub fn enabled(span: *const Span, comptime level: Level) bool {
+    if (comptime !level.passes(lowest_floor)) return false;
+    return level.passes(span.floor) and span.target.of().admits(level, span.scope);
+}
+
 /// A record in the span, with its scope, trace and id, unless the scope's floor is above it. A level
 /// below every scope's floor is not compiled.
 pub fn log(span: *const Span, io: Io, comptime level: Level, comptime message: []const u8, fields: anytype) void {
@@ -124,8 +130,7 @@ pub fn end(span: *Span, io: Io) void {
     aegis.assert.invariant(!span.ended, "blackbox: a span ended twice");
     span.ended = true;
     const site = span.site orelse return;
-    const logger = span.target.of();
-    if (!site.level.passes(logger.level.load(.monotonic))) return;
+    if (!span.target.of().admits(site.level, span.scope)) return;
     const protection = io.swapCancelProtection(.blocked);
     defer _ = io.swapCancelProtection(protection);
     const took = span.started.saturatingDurationTo(monotonic(io));

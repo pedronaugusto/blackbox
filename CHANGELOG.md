@@ -5,6 +5,17 @@ All notable changes to blackbox are documented here. The format follows
 
 ## [Unreleased]
 
+### Breaking
+
+- `blackbox.Logger.Options` has one more field with a default, `max_scope_levels`; `blackbox.Logger.core` holds a gate and filters in place of its `level`.
+
+### Added
+
+- `Logger.setLevels` changes the levels written, by scope, while the program logs; `Logger.setSinkLevels` does so for one sink. No call takes a lock or writes an atomic for it, and one that is off costs what it did.
+- `blackbox.Levels`: a level for every scope and others for some, `off` among them. `Levels.parse` reads one from text, `info,http=debug,db=off`, and names the part it refuses; `{f}` writes it back.
+- `enabled` on a scope's calls and on a span: whether a record at a level would be written now.
+- `Level.parse` reads a level's name.
+
 ## [0.2.1] - 2026-12-27
 
 ### Changed

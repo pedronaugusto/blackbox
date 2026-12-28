@@ -3,6 +3,7 @@
 test {
     _ = @import("blackbox.zig");
     _ = @import("testing/logger_test.zig");
+    _ = @import("testing/levels_test.zig");
     _ = @import("testing/encode_test.zig");
     _ = @import("testing/lines_test.zig");
 }
