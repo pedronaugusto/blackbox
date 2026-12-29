@@ -26,7 +26,7 @@ pub const Keep = @import("Kept.zig").Keep;
 
 core: Core,
 /// Private: the task `start` made, until `stop` joins it.
-drainer: ?Io.Future(Io.Cancelable!void) = null,
+drainer: ?Io.Future(void) = null,
 
 /// `gpa` is used until `deinit`, by the tasks that make producers too: a logger whose producers several
 /// threads make takes one that is safe for them.
@@ -50,7 +50,7 @@ pub fn start(logger: *Logger, io: Io) Io.ConcurrentError!void {
         .queued => {},
     }
     aegis.assert.invariant(logger.drainer == null, "blackbox: a logger is started once");
-    logger.drainer = try io.concurrent(drain, .{ logger, io });
+    logger.drainer = try io.concurrent(Core.drain, .{ &logger.core, io });
 }
 
 /// Ends that task once it has rendered what is queued. Later records render at the call. Does nothing
@@ -64,10 +64,7 @@ pub fn start(logger: *Logger, io: Io) Io.ConcurrentError!void {
 /// through the same queue or producer.
 pub fn stop(logger: *Logger, io: Io) void {
     const drainer = if (logger.drainer) |*future| future else return;
-    // glint-ignore: Z026 -- cancelled is the drain's one end
-    drainer.cancel(io) catch |err| switch (err) {
-        error.Canceled => {},
-    };
+    drainer.cancel(io);
     logger.drainer = null;
 }
 
@@ -111,7 +108,9 @@ pub fn producer(logger: *Logger, io: Io, gpa: Allocator, capacity: aegis.units.B
 /// queued records until canceled; then renders what was queued, marks itself stopped (later calls
 /// render at the call) and returns, within the bound `stop` states.
 pub fn drain(logger: *Logger, io: Io) Io.Cancelable!void {
-    return logger.core.drain(io);
+    logger.core.drain(io);
+    // It returns only once canceled.
+    return error.Canceled;
 }
 
 /// Renders what is queued now, then flushes every sink.

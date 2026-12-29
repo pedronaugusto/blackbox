@@ -7,7 +7,7 @@ All notable changes to blackbox are documented here. The format follows
 
 ### Breaking
 
-- `blackbox.Logger.Options` has three more fields with defaults, `max_scope_levels`, `limit` and `keep`, and `blackbox.Logger.Status` one more, `limited`; `blackbox.Logger.core` holds a gate and filters in place of its `level`.
+- `blackbox.Logger.Options` has three more fields with defaults, `max_scope_levels`, `limit` and `keep`, and `blackbox.Logger.Status` one more, `limited`; `blackbox.Logger.drainer` is the future of a task that returns nothing, and `blackbox.Logger.core` holds a gate and filters in place of its `level`.
 - `blackbox.Span.begin` takes a `Span.Start`, then the bound fields and the span's own, in place of eight arguments; `blackbox.Scoped(scope)` and `blackbox.Span` have fields more. A program that opens its spans through a scope's `span` changes nothing.
 - `blackbox.Record` has two more fields, `sampled`, whether its trace is to be recorded, and `ended`, a span's end as numbers; `blackbox.Record.Head` has two of the same names, and `blackbox.Site` has `source`, all with defaults.
 - `blackbox.TextSink` has `output`, a `blackbox.Output`, in place of `blackbox.TextSink.writer` and `blackbox.TextSink.lines`, and `blackbox_jsonl.JsonlSink` in place of its own union and `blackbox_jsonl.JsonlSink.lines` and `blackbox_jsonl.JsonlSink.asked`. `blackbox_jsonl.JsonlSink.Output`, `blackbox_jsonl.JsonlSink.Appended` and `blackbox_jsonl.JsonlSink.Opened` are gone: `blackbox.Output`, `blackbox.LogFile` and `blackbox.LogFile.Opened`. So `blackbox_jsonl.JsonlSink.output` is of the new type, and `blackbox_jsonl.JsonlSink.Opened.file`, `blackbox_jsonl.JsonlSink.Opened.writer` and `blackbox_jsonl.JsonlSink.Opened.joins` are `blackbox.LogFile.Opened`'s.

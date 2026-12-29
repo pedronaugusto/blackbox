@@ -220,20 +220,21 @@ pub const OtlpSink = struct {
     /// logger is flushed or gone by then. Does nothing when the sink was not started, or is stopped.
     pub fn stop(self: *OtlpSink, io: Io) void {
         const task = if (self.task) |*task| task else return;
-        {
+        const ended = ended: {
             var state = self.state.acquireUncancelable(io);
             defer state.deinit(io);
             state.value().stopping = true;
             self.due.broadcast(io);
             const deadline = after(monotonic(io), self.options.stop_within);
-            while (!state.value().ended) {
-                // glint-ignore: Z026 -- what the task has not sent by then is counted as dropped below
+            break :ended while (!state.value().ended) {
                 state.waitUncancelable(&self.over, io, .{ .deadline = deadline.toIoTimestamp() }) catch |err| switch (err) {
-                    error.Timeout, error.WaiterLimit => break,
+                    error.Timeout => break false,
+                    error.WaiterLimit => aegis.assert.never("blackbox: `stop` is the one that waits for the sink's task to end"),
                 };
-            }
-        }
-        task.cancel(io);
+            } else true;
+        };
+        // Out of time, the sender is canceled; what it did not send is counted as dropped, by the task or below.
+        if (ended) task.await(io) else task.cancel(io);
         self.task = null;
         var state = self.state.acquireUncancelable(io);
         defer state.deinit(io);
@@ -325,9 +326,9 @@ pub const OtlpSink = struct {
     /// The task: a batch at a time, until `stop`.
     fn run(self: *OtlpSink, io: Io) void {
         while (true) {
-            // glint-ignore: Z026 -- a cancel is `stop`'s, which counts what is left as dropped
             const taken = self.next(io) catch |err| switch (err) {
-                error.Canceled => break,
+                // `stop` is out of time, and counts what is left as dropped.
+                error.Canceled => null,
             };
             const job = taken orelse break;
             const sent = self.deliver(io, job);

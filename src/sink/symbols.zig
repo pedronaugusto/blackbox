@@ -36,9 +36,9 @@ pub fn describe(buffer: *[max_len]u8, address: u64) ?[]const u8 {
     if (symbols.items.len == 0) return null;
     const symbol = symbols.items[0];
     var w: std.Io.Writer = .fixed(buffer);
-    // glint-ignore: Z026 -- a place longer than the buffer is cut, as it says
     place(&w, symbol) catch |err| switch (err) {
-        error.WriteFailed => {},
+        // Longer than the buffer: what fits of it.
+        error.WriteFailed => return w.buffered(),
     };
     return if (w.end == 0) null else w.buffered();
 }

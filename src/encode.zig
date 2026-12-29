@@ -326,9 +326,9 @@ fn WideOf(comptime T: type) type {
 fn counted(comptime format: []const u8, v: anytype) usize {
     var buffer: [64]u8 = undefined;
     var d: std.Io.Writer.Discarding = .init(&buffer);
-    // glint-ignore: Z026 -- the writer never fails, so the error is the value's `format`'s, and `printed` meets it too and marks the text cut
     d.writer.print(format, .{v}) catch |err| switch (err) {
-        error.WriteFailed => {},
+        // The writer never fails: the value's own `format` did, and `printed` meets that too and marks the text cut.
+        error.WriteFailed => return @intCast(d.fullCount()),
     };
     return @intCast(d.fullCount());
 }

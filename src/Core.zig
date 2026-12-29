@@ -650,15 +650,12 @@ pub fn release(core: *Core, io: Io, p: *Ring) void {
 /// (later calls render at the call), and returns. A cancel is seen between turns, whether or not
 /// records wait, so at most two turns begin or go on after it: one already past that look, and the
 /// last. Each renders the records the rings held as it took them, and no later one.
-pub fn drain(core: *Core, io: Io) Io.Cancelable!void {
+pub fn drain(core: *Core, io: Io) void {
     const before = core.state.swap(.running, .seq_cst);
     aegis.assert.invariant(before == .idle, "blackbox: a core is drained once");
     while (true) {
         core.waitWork(io) catch |err| switch (err) {
-            error.Canceled => {
-                core.turn(io, .last);
-                return error.Canceled;
-            },
+            error.Canceled => return core.turn(io, .last),
         };
         core.turn(io, .ordinary);
     }
