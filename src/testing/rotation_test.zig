@@ -241,3 +241,31 @@ test "rotation: the new file is no more open to others than the old one" {
     defer testing.allocator.free(all.text);
     try expect.equal(@as(usize, 2), all.old);
 }
+
+test "rotation: no old file is deleted until the new one is open, with none kept too" {
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    const fio = try shakedown.FaultIo.init(testing.allocator, testing.io, .{});
+    defer fio.deinit();
+    const io = fio.io();
+    var buffer: [4096]u8 = undefined;
+    var sink: TextSink = try .open(io, tmp.dir, path, &buffer, .{ .rotation = .{ .size = .fromRaw(1), .keep = 0 } });
+    defer sink.deinit(io);
+    var logger: Logger = try .init(testing.allocator, &.{&sink.sink}, .{});
+    defer logger.deinit(io);
+    logger.scoped(.app).info(io, "r", .{ .n = 0 });
+    // The file is renamed, and the new one cannot be made: the record goes to the one renamed.
+    try fio.setPlan(&.{.{ .at = .{ .nth = .{ .call = .dirCreateFile, .n = 1 } }, .fault = .{ .fail = error.ProcessFdQuotaExceeded } }});
+    logger.scoped(.app).info(io, "r", .{ .n = 1 });
+    try expect.equal(@as(?blackbox.LogFile.RotateError, error.ProcessFdQuotaExceeded), sink.rotationFailure());
+    const renamed = try tmp.dir.readFileAlloc(testing.io, path ++ ".0000000001", testing.allocator, .limited(4096));
+    defer testing.allocator.free(renamed);
+    try expectCounted(renamed, 0, 2);
+    // The next record opens the new file, and the old one goes.
+    logger.scoped(.app).info(io, "r", .{ .n = 2 });
+    try expect.equal(@as(?blackbox.LogFile.RotateError, null), sink.rotationFailure());
+    const all = try everything(tmp.dir);
+    defer testing.allocator.free(all.text);
+    try expectCounted(all.text, 2, 1);
+    try expect.equal(@as(usize, 0), all.old);
+}

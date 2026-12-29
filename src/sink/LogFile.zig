@@ -48,9 +48,9 @@ pub const Rotation = struct {
     /// midnight UTC. It is a record's own time that ends a period, so a program that logs nothing rotates
     /// nothing.
     every: ?aegis.units.Duration(.second, u32) = null,
-    /// How many old files to keep; null keeps all. The oldest are deleted as a new one is made: regular files
-    /// in the path's directory with the name above and a number this many or more below the newest, and
-    /// nothing else.
+    /// How many old files to keep; null keeps all. The oldest are deleted once the new one is open, so never
+    /// the one records go to where it cannot be made: regular files in the path's directory with the name
+    /// above and a number this many or more below the newest, and nothing else.
     keep: ?u32,
 };
 
@@ -344,6 +344,9 @@ const Turning = struct {
     period: ?i96,
     /// The period of the records being written.
     now: ?i96 = null,
+    /// Whether this sink renamed the file and has yet to delete the old ones past those to keep: it waits for
+    /// the new file, as the one renamed takes the records until then.
+    prunes: bool = false,
     /// Whether the last hand-off ended a line. Only then may the next go to another file.
     whole: bool = true,
     failure: ?RotateError = null,
@@ -401,7 +404,6 @@ fn turn(o: *Opened, size: usize, locked: *bool) Io.Writer.Error!void {
     defer _ = io.swapCancelProtection(protection);
     for (0..max_turns) |_| {
         if (!t.whole) return;
-        var renamed = false;
         const named: ?Io.File.INode = if (t.dir.get().statFile(io, t.path, .{})) |stat| stat.inode else |err| switch (err) {
             error.FileNotFound => null,
             else => |e| return t.failed(e),
@@ -415,11 +417,7 @@ fn turn(o: *Opened, size: usize, locked: *bool) Io.Writer.Error!void {
                 return;
             }
             rename(t, io) catch |err| return t.failed(err);
-            renamed = true;
-            t.went();
-            prune(t, io) catch |err| {
-                t.failure = err;
-            };
+            t.prunes = true;
         }
         var found = Found.at(io, t.dir.get(), t.path, t.permissions, true) catch |err| return t.failed(err);
         const stat = found.file.borrow().stat(io) catch |err| {
@@ -434,10 +432,15 @@ fn turn(o: *Opened, size: usize, locked: *bool) Io.Writer.Error!void {
         o.joins = found.joins;
         t.inode = stat.inode;
         t.permissions = stat.permissions;
-        // Where another program changed the file, or this one could not open the new one until now.
-        if (!renamed) t.went();
+        t.went();
         t.wrote(stat);
         locked.* = try lockFile(w);
+        if (t.prunes) {
+            t.prunes = false;
+            prune(t, io) catch |err| {
+                t.failure = err;
+            };
+        }
     }
 }
 

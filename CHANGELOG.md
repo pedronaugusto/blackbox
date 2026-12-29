@@ -41,6 +41,7 @@ All notable changes to blackbox are documented here. The format follows
 
 - The text sink escapes the control characters of Latin-1 (a terminal takes U+009B as an escape sequence's start), line and paragraph separators, the marks that turn the direction of text, and bytes that are not UTF-8. It wrote them as they were.
 - The JSON Lines sink and the chronicle sink write DEL and the control characters of Latin-1 as `\u00..`. JSON lets them stand, and a terminal the line was read in acted on them.
+- `rotation` deletes the old files past `keep` once the new file is open. Where that cannot be made, the file renamed keeps the records written to it until then, with `keep = 0` too.
 
 ## [0.2.1] - 2026-12-27
 
