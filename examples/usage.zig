@@ -38,6 +38,10 @@ pub fn main(init: std.process.Init) !void {
 
     if (std.mem.count(u8, out.written(), "\n") != 4) return error.Lines;
     try levels(gpa, io);
+    try joined(gpa, io);
+    try shapes(gpa, io);
+    try limited(gpa, io);
+    try columns(gpa, io);
     try queued(gpa, io);
 }
 
@@ -48,6 +52,7 @@ fn levels(gpa: std.mem.Allocator, io: std.Io) !void {
     defer all.deinit();
     var console: blackbox.TextSink = .init(&out.writer, .{});
     var file: blackbox.TextSink = .init(&all.writer, .{});
+    // --- README:levels ---
     var logger: blackbox.Logger = try .init(gpa, &.{ &console.sink, &file.sink }, .{});
     defer logger.deinit(io);
 
@@ -59,13 +64,104 @@ fn levels(gpa: std.mem.Allocator, io: std.Io) !void {
 
     const log = logger.scoped(.http);
     if (log.enabled(.debug)) log.debug(io, "headers", .{ .bytes = 512 });
+    // --- README:levels ---
+    // --- README:place ---
+    // … WARN  http: slow took_ms=900 source=src/server.zig:42
     log.at(@src()).warn(io, "slow", .{ .took_ms = 900 });
+    // --- README:place ---
     logger.scoped(.db).err(io, "hidden", .{});
     const request = log.with(.{ .request = 7, .tenant = "acme" });
     request.warn(io, "slow", .{ .took_ms = 900 });
     if (std.mem.find(u8, out.written(), "http: slow request=7 tenant=acme took_ms=900") == null) return error.Lines;
     if (std.mem.count(u8, out.written(), "\n") != 2) return error.Lines;
     if (std.mem.count(u8, all.written(), "\n") != 3) return error.Lines;
+}
+
+/// A span under the trace of the service that called.
+fn joined(gpa: std.mem.Allocator, io: std.Io) !void {
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    var text: blackbox.TextSink = .init(&out.writer, .{});
+    var logger: blackbox.Logger = try .init(gpa, &.{&text.sink}, .{});
+    defer logger.deinit(io);
+    const log = logger.scoped(.http);
+    const traceparent: ?[]const u8 = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
+    const tracestate: ?[]const u8 = null;
+
+    // --- README:joined ---
+    var span = log.spanUnder(io, .info, "request", .parse(traceparent, tracestate), .{});
+    defer span.end(io);
+
+    // For a request made within it: `traceparent`, and `tracestate` where it is not empty.
+    var header: [blackbox.TraceContext.header_len]u8 = undefined;
+    const outgoing = span.context();
+    const traceparent_out = try std.mem.print(&header, "{f}", .{outgoing});
+    // --- README:joined ---
+    if (!std.mem.startsWith(u8, traceparent_out, "00-0af7651916cd43dd8448eb211c80319c-")) return error.Trace;
+}
+
+/// Fields that hold others, and fields bound to a logger.
+fn shapes(gpa: std.mem.Allocator, io: std.Io) !void {
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    var text: blackbox.TextSink = .init(&out.writer, .{});
+    var logger: blackbox.Logger = try .init(gpa, &.{&text.sink}, .{});
+    defer logger.deinit(io);
+    const log = logger.scoped(.http);
+
+    // --- README:shapes ---
+    // … INFO  http: read request.method=GET request.port=443 tags=["a","b"]
+    log.info(io, "read", .{ .request = .{ .method = "GET", .port = 443 }, .tags = .{ "a", "b" } });
+    // --- README:shapes ---
+    if (!std.mem.endsWith(u8, out.written(), "INFO  http: read request.method=GET request.port=443 tags=[\"a\",\"b\"]\n")) return error.Lines;
+
+    const id: u64 = 7;
+    const tenant: []const u8 = "acme";
+    // --- README:bound ---
+    const request = logger.scoped(.http).with(.{ .request = id, .tenant = tenant });
+    request.info(io, "read", .{ .bytes = 512 });
+    request.warn(io, "slow", .{ .took_ms = 900 });
+    // --- README:bound ---
+    if (std.mem.count(u8, out.written(), "\n") != 3) return error.Lines;
+}
+
+/// A callsite held to a rate, debug records kept for an error, and the error's trace.
+fn limited(gpa: std.mem.Allocator, io: std.Io) !void {
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    var text: blackbox.TextSink = .init(&out.writer, .{});
+    // --- README:limited ---
+    var logger: blackbox.Logger = try .init(gpa, &.{&text.sink}, .{
+        // Each callsite's first ten records in a second at info and below, then one in a hundred. The next second's
+        // first record comes after one that says how many were left out.
+        .limit = .{ .first = 10, .then = 100 },
+        // The last 256 KiB of debug records, written before the first record at err.
+        .keep = .{ .level = .debug, .on = .err },
+    });
+    defer logger.deinit(io);
+    // --- README:limited ---
+    const log = logger.scoped(.http);
+    // --- README:failed ---
+    work() catch |err| log.err(io, "failed", .{ .@"error" = err, .stack = blackbox.Stack.ofError(@errorReturnTrace()) });
+    // --- README:failed ---
+    if (std.mem.find(u8, out.written(), "http: failed error=") == null) return error.Lines;
+}
+
+fn work() error{Refused}!void {
+    return error.Refused;
+}
+
+/// A line for a person and one for journald: what each sink writes goes to the program's own streams.
+fn columns(gpa: std.mem.Allocator, io: std.Io) !void {
+    var stderr = std.Io.File.stderr().writerStreaming(io, &.{});
+    var stdout = std.Io.File.stdout().writerStreaming(io, &.{});
+    // --- README:columns ---
+    var console: blackbox.TextSink = .init(&stderr.interface, .{ .columns = &.{ .clock, .level, .message, .fields } });
+    var journal: blackbox.TextSink = .init(&stdout.interface, .{ .columns = &.{ .priority, .scope, .message, .fields } });
+    // --- README:columns ---
+    // Nothing is logged: the example says nothing on either stream.
+    var logger: blackbox.Logger = try .init(gpa, &.{ &console.sink, &journal.sink }, .{});
+    logger.deinit(io);
 }
 
 fn queued(gpa: std.mem.Allocator, io: std.Io) !void {

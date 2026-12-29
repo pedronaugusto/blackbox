@@ -177,6 +177,13 @@ pub fn dev(b: *std.Build, tools: type) void {
     run_jsonl_example.setCwd(p.path("."));
     test_step.dependOn(&run_jsonl_example.step);
     check.dependOn(&jsonl_example.step);
+    // The README's OTLP example, run as part of the tests, over a receiver that takes everything.
+    const otlp_example = b.addExecutable(.{
+        .name = "otlp",
+        .root_module = b.createModule(.{ .root_source_file = p.path("examples/otlp.zig"), .target = target, .optimize = optimize, .imports = &.{ .{ .name = "blackbox", .module = blackbox }, .{ .name = "blackbox_otlp", .module = otlp_sink } } }),
+    });
+    test_step.dependOn(&b.addRunArtifact(otlp_example).step);
+    check.dependOn(&otlp_example.step);
     // The README's chronicle example, run as part of the tests, where it keeps its journal.
     const chronicle_example = b.addExecutable(.{
         .name = "chronicle",

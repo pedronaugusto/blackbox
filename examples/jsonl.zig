@@ -35,4 +35,19 @@ pub fn main(init: std.process.Init) !void {
     const text = try logs.readFileAlloc(io, "app.jsonl", gpa, .limited(1 << 20));
     defer gpa.free(text);
     if (!std.mem.endsWith(u8, text, "\"msg\":\"rotated\"}\n")) return error.Lines;
+    try rotated(gpa, io, logs);
+}
+
+/// A file changed for a new one at a size or a day, the last seven kept.
+fn rotated(gpa: std.mem.Allocator, io: std.Io, logs: std.Io.Dir) !void {
+    // --- README:rotated ---
+    var buffer: [4096]u8 = undefined;
+    var text: blackbox.TextSink = try .open(io, logs, "app.log", &buffer, .{
+        .rotation = .{ .size = .literal("64MiB"), .every = .literal("24h"), .keep = 7 },
+    });
+    defer text.deinit(io);
+    // --- README:rotated ---
+    var logger: blackbox.Logger = try .init(gpa, &.{&text.sink}, .{});
+    defer logger.deinit(io);
+    logger.scoped(.app).info(io, "started", .{});
 }

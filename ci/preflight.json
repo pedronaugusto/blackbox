@@ -42,6 +42,65 @@
       "imports": [
         "blackbox"
       ]
+    },
+    "zig build docs -- joined": {
+      "source": "examples/usage.zig",
+      "region": "joined",
+      "imports": []
+    },
+    "zig build docs -- levels": {
+      "source": "examples/usage.zig",
+      "region": "levels",
+      "imports": []
+    },
+    "zig build docs -- shapes": {
+      "source": "examples/usage.zig",
+      "region": "shapes",
+      "imports": []
+    },
+    "zig build docs -- bound": {
+      "source": "examples/usage.zig",
+      "region": "bound",
+      "imports": []
+    },
+    "zig build docs -- place": {
+      "source": "examples/usage.zig",
+      "region": "place",
+      "imports": []
+    },
+    "zig build docs -- limited": {
+      "source": "examples/usage.zig",
+      "region": "limited",
+      "imports": []
+    },
+    "zig build docs -- failed": {
+      "source": "examples/usage.zig",
+      "region": "failed",
+      "imports": []
+    },
+    "zig build docs -- columns": {
+      "source": "examples/usage.zig",
+      "region": "columns",
+      "imports": []
+    },
+    "zig build docs -- rotated": {
+      "source": "examples/jsonl.zig",
+      "region": "rotated",
+      "imports": []
+    },
+    "zig build docs -- otlp-send": {
+      "source": "examples/otlp.zig",
+      "region": "otlp-send",
+      "imports": [
+        "blackbox_otlp"
+      ]
+    },
+    "zig build docs -- otlp": {
+      "source": "examples/otlp.zig",
+      "region": "otlp",
+      "imports": [
+        "blackbox"
+      ]
     }
   }
 }

@@ -65,6 +65,7 @@ span.end(io);
 A span joins the trace of the service that called, over W3C Trace Context's headers. A header that is missing
 or malformed begins a new trace:
 
+<!-- BEGIN GENERATED zig build docs -- joined -->
 ```zig
 var span = log.spanUnder(io, .info, "request", .parse(traceparent, tracestate), .{});
 defer span.end(io);
@@ -74,10 +75,12 @@ var header: [blackbox.TraceContext.header_len]u8 = undefined;
 const outgoing = span.context();
 const traceparent_out = try std.mem.print(&header, "{f}", .{outgoing});
 ```
+<!-- END GENERATED -->
 
 Levels by scope and by sink, changed at any time by any task: no call waits for a change, and one that is
 off costs a load and a branch. `parse` reads them from text, and names the part it refuses:
 
+<!-- BEGIN GENERATED zig build docs -- levels -->
 ```zig
 var logger: blackbox.Logger = try .init(gpa, &.{ &console.sink, &file.sink }, .{});
 defer logger.deinit(io);
@@ -91,32 +94,39 @@ try logger.setSinkLevels(0, .{ .default = .warn });
 const log = logger.scoped(.http);
 if (log.enabled(.debug)) log.debug(io, "headers", .{ .bytes = 512 });
 ```
+<!-- END GENERATED -->
 
 A field may be a struct, a tagged union or a list, of anything a field may be, however deep to 16. JSON Lines
 has them as objects and arrays, and the text sink writes an object flat:
 
+<!-- BEGIN GENERATED zig build docs -- shapes -->
 ```zig
 // … INFO  http: read request.method=GET request.port=443 tags=["a","b"]
 log.info(io, "read", .{ .request = .{ .method = "GET", .port = 443 }, .tags = .{ "a", "b" } });
 ```
+<!-- END GENERATED -->
 
 Fields bound to a logger come first in every record made through it, and in the spans begun from it. It is a
 value that holds them as they were given: a text among them is borrowed until its last use, and nothing is
 encoded for a call whose level is off:
 
+<!-- BEGIN GENERATED zig build docs -- bound -->
 ```zig
 const request = logger.scoped(.http).with(.{ .request = id, .tenant = tenant });
 request.info(io, "read", .{ .bytes = 512 });
 request.warn(io, "slow", .{ .took_ms = 900 });
 ```
+<!-- END GENERATED -->
 
 A call's file and line, where the program gives them. They are part of what the compiler makes for the call,
 so a record costs no more for them:
 
+<!-- BEGIN GENERATED zig build docs -- place -->
 ```zig
 // … WARN  http: slow took_ms=900 source=src/server.zig:42
 log.at(@src()).warn(io, "slow", .{ .took_ms = 900 });
 ```
+<!-- END GENERATED -->
 
 `std.log` routed through the logger, so a library's records reach the same sinks (the program sets
 `pub const std_options: std.Options = .{ .logFn = blackbox.std_log.logFn };`; std's `log_level` and
@@ -164,6 +174,7 @@ drain on a task of its own runs `Logger.drain` there and ends it before `deinit`
 
 A callsite that would flood the log is limited, and what the levels leave out can be kept for an error:
 
+<!-- BEGIN GENERATED zig build docs -- limited -->
 ```zig
 var logger: blackbox.Logger = try .init(gpa, &.{&text.sink}, .{
     // Each callsite's first ten records in a second at info and below, then one in a hundred. The next second's
@@ -172,7 +183,9 @@ var logger: blackbox.Logger = try .init(gpa, &.{&text.sink}, .{
     // The last 256 KiB of debug records, written before the first record at err.
     .keep = .{ .level = .debug, .on = .err },
 });
+defer logger.deinit(io);
 ```
+<!-- END GENERATED -->
 
 `logger.writeKept(io)` writes the kept records at any other time. A release build's compile-time floor is info, so
 there `std_options` lowers the floor of a scope whose debug records are to be kept.
@@ -180,19 +193,23 @@ there `std_options` lowers the floor of a scope whose debug records are to be ke
 An error's trace is a field as well. A sink writes its addresses, or, with `.symbols = true` in its options, the
 file, line and function at each:
 
+<!-- BEGIN GENERATED zig build docs -- failed -->
 ```zig
 work() catch |err| log.err(io, "failed", .{ .@"error" = err, .stack = blackbox.Stack.ofError(@errorReturnTrace()) });
 ```
+<!-- END GENERATED -->
 
 ### Columns and names
 
 `TextSink`'s `columns` says what a line holds, in order. `.clock` is the time of day alone, and `.priority`
 writes the `<6>` journald reads a service's levels from:
 
+<!-- BEGIN GENERATED zig build docs -- columns -->
 ```zig
 var console: blackbox.TextSink = .init(&stderr.interface, .{ .columns = &.{ .clock, .level, .message, .fields } });
 var journal: blackbox.TextSink = .init(&stdout.interface, .{ .columns = &.{ .priority, .scope, .message, .fields } });
 ```
+<!-- END GENERATED -->
 
 `JsonlSink`'s `names` are those of a record's own members, and null leaves one out:
 `.names = .{ .level = "severity", .msg = "message" }`. Any other shape is a [`Sink`](src/Sink.zig) of the
@@ -205,6 +222,7 @@ lock where one can be had, so several programs may append to one. A file whose l
 is opened, after a crash, gets a line break before the first record. `rotation` changes the file for a new one
 at a size, a period or both:
 
+<!-- BEGIN GENERATED zig build docs -- rotated -->
 ```zig
 var buffer: [4096]u8 = undefined;
 var text: blackbox.TextSink = try .open(io, logs, "app.log", &buffer, .{
@@ -212,6 +230,7 @@ var text: blackbox.TextSink = try .open(io, logs, "app.log", &buffer, .{
 });
 defer text.deinit(io);
 ```
+<!-- END GENERATED -->
 
 The records always go to `app.log`; an old file is `app.log.0000000042`, numbered in order. No line is cut or
 lost at the change, also when the program ends in the middle of it, the new file has the old one's permissions,
@@ -261,6 +280,7 @@ try json.flush(io);
 an OpenTelemetry receiver, as the JSON form of OTLP over HTTP. It has no HTTP client: a function of the
 program's makes the request, with the address, the credentials and the timeout the program has.
 
+<!-- BEGIN GENERATED zig build docs -- otlp-send -->
 ```zig
 const blackbox_otlp = @import("blackbox_otlp");
 
@@ -274,8 +294,16 @@ fn send(context: *anyopaque, io: std.Io, request: blackbox_otlp.Request) std.Io.
     };
     return .{ .status = status };
 }
+```
+<!-- END GENERATED -->
 
-var sink: blackbox_otlp.OtlpSink = try .init(gpa, .{ .context = &receiver, .send = send }, .{ .service = "shop" });
+The sink takes it, with what it needs, and is a sink like another:
+
+<!-- BEGIN GENERATED zig build docs -- otlp -->
+```zig
+const blackbox = @import("blackbox");
+
+var sink: blackbox_otlp.OtlpSink = try .init(gpa, .{ .context = receiver, .send = send }, .{ .service = "shop" });
 defer sink.deinit(io);
 try sink.start(io);
 var logger: blackbox.Logger = try .init(gpa, &.{&sink.sink}, .{});
@@ -286,6 +314,7 @@ defer span.end(io);
 span.kind = .server;
 work() catch |err| span.fail(err);
 ```
+<!-- END GENERATED -->
 
 A record is written into a buffer and the call goes on. Batches go half full or five seconds old, and again while
 the receiver is busy or gone, for a minute. The three buffers are all the memory there is: once one is full, the
