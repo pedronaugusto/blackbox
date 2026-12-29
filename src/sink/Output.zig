@@ -11,6 +11,8 @@ const LogFile = @import("LogFile.zig");
 to: To,
 /// Private: whether the last record's line broke off.
 lines: Lines = .{},
+/// Private: why `deinit` could not flush the writer.
+unflushed: ?LogFile.CloseError = null,
 
 /// The writer, or the file.
 pub const To = union(enum) {
@@ -53,12 +55,14 @@ pub fn flush(o: *Output) Io.Writer.Error!void {
     };
 }
 
-/// Closes a file, what is left written to it as best it can be; a writer is only flushed.
+/// Closes a file, what is left written to it; a writer is only flushed. `closeFailure` says why, where either could
+/// not be. A cancel waits until it is done.
 pub fn deinit(o: *Output, io: Io) void {
     switch (o.to) {
-        // glint-ignore: Z026 -- `flush` is where a program reads this error
-        .writer => |w| w.flush() catch |err| switch (err) {
-            error.WriteFailed => {},
+        .writer => |w| {
+            const protection = io.swapCancelProtection(.blocked);
+            defer _ = io.swapCancelProtection(protection);
+            o.unflushed = if (w.flush()) |_| null else |err| err;
         },
         .file => |*f| f.deinit(io),
     }
@@ -77,6 +81,14 @@ pub fn openFailure(o: *const Output) ?LogFile.OpenError {
     return switch (o.to) {
         .writer => null,
         .file => |*f| f.openFailure(),
+    };
+}
+
+/// Why `deinit` could not write what was left; null where it could, and before.
+pub fn closeFailure(o: *const Output) ?LogFile.CloseError {
+    return switch (o.to) {
+        .writer => o.unflushed,
+        .file => |*f| f.closeFailure(),
     };
 }
 

@@ -146,7 +146,8 @@ repeats is a field named as the record's own member, or one a span was given twi
 
 The JSON Lines sink's file is open, failed or closed, one state. A failed open is tried again at each
 record; `deinit` closes for good, so a record that comes late fails and is counted, and never opens a
-file nobody would close. `flush` is where a program reads a write's error. Each hand-off takes the
+file nobody would close. `flush` is where a program reads a write's error, and `closeFailure` that of what
+`deinit` wrote; a cancel waits while `deinit` writes, so it takes no record with it. Each hand-off takes the
 file's advisory lock, looks up its end and writes there, since `std.Io` opens no file in append mode: three
 calls more a flush, and no sink of the file, another process's included, writes over another's. Where no
 lock can be had, on a system or a mount without them, the record is written at the end all the same.

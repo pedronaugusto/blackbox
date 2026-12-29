@@ -94,8 +94,8 @@ pub const TextSink = struct {
         return self.output.flush();
     }
 
-    /// Writes what is left as best it can, then closes a file. Called once the logger no longer writes to the
-    /// sink: a record that comes after fails and is counted.
+    /// Writes what is left, then closes a file; `closeFailure` says why, where it could not be written. Called once
+    /// the logger no longer writes to the sink: a record that comes after fails and is counted.
     pub fn deinit(self: *TextSink, io: std.Io) void {
         self.output.deinit(io);
     }
@@ -109,6 +109,11 @@ pub const TextSink = struct {
     /// Why the file's last open failed, while none is open. Read while nothing logs to the sink.
     pub fn openFailure(self: *const TextSink) ?LogFile.OpenError {
         return self.output.openFailure();
+    }
+
+    /// Why `deinit` could not write what was left; null where it could, and before.
+    pub fn closeFailure(self: *const TextSink) ?LogFile.CloseError {
+        return self.output.closeFailure();
     }
 
     /// Why the file is not rotated, or an old one not deleted, since that last went well. Read while nothing logs

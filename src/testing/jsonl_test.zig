@@ -589,6 +589,55 @@ test "jsonl: flush hands the file what the sink holds, and deinit writes what is
     sink.deinit(io);
     try expect.equal(@as(usize, 2), try linesOf(tmp.dir, "app.jsonl"));
     try testing.expect(sink.output.to.file.state == .closed);
+    try expect.equal(@as(?blackbox.LogFile.CloseError, null), sink.closeFailure());
+}
+
+/// Closes `sink` on a task that is canceled, and has yet to end for it.
+fn closeCanceled(io: std.Io, sink: *JsonlSink) std.Io.Cancelable!void {
+    if (io.sleep(.fromSeconds(600), .awake)) |_| return else |err| switch (err) {
+        error.Canceled => io.recancel(),
+    }
+    sink.deinit(io);
+    return io.checkCancel();
+}
+
+test "jsonl: deinit on a canceled task writes what is left, and the cancel is the task's still" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var bytes: [blackbox.Record.header_bytes]u8 = undefined;
+    blackbox.Record.writeHeader(&bytes, .{ .site = blackbox.Site.of(.info, .t, "held"), .at = .fromRaw(0) }, blackbox.Record.header_bytes, 0);
+    const record = blackbox.Record.read(&bytes);
+    var buffer: [1024]u8 = undefined;
+    var sink: JsonlSink = try .open(io, tmp.dir, "app.jsonl", &buffer, .{});
+    defer sink.deinit(io);
+    try sink.sink.write(io, &record);
+    var closing = try io.concurrent(closeCanceled, .{ io, &sink });
+    try testing.expectError(error.Canceled, closing.cancel(io));
+    try expect.equal(@as(?blackbox.LogFile.CloseError, null), sink.closeFailure());
+    try expect.equal(@as(usize, 1), try linesOf(tmp.dir, "app.jsonl"));
+}
+
+test "jsonl: closeFailure says why deinit could not write what was left" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const fio = try shakedown.FaultIo.init(testing.allocator, testing.io, .{});
+    defer fio.deinit();
+    const io = fio.io();
+    var bytes: [blackbox.Record.header_bytes]u8 = undefined;
+    blackbox.Record.writeHeader(&bytes, .{ .site = blackbox.Site.of(.info, .t, "held"), .at = .fromRaw(0) }, blackbox.Record.header_bytes, 0);
+    const record = blackbox.Record.read(&bytes);
+    var buffer: [1024]u8 = undefined;
+    var sink: JsonlSink = try .open(io, tmp.dir, "app.jsonl", &buffer, .{});
+    defer sink.deinit(io);
+    try sink.sink.write(io, &record);
+    try expect.equal(@as(?blackbox.LogFile.CloseError, null), sink.closeFailure());
+    try fio.setPlan(&.{.{ .at = .{ .nth = .{ .call = .fileWritePositional, .n = 1 } }, .fault = .{ .fail = error.NoSpaceLeft } }});
+    sink.deinit(io);
+    try expect.equal(@as(?blackbox.LogFile.CloseError, error.NoSpaceLeft), sink.closeFailure());
+    // A second close keeps the reason.
+    sink.deinit(io);
+    try expect.equal(@as(?blackbox.LogFile.CloseError, error.NoSpaceLeft), sink.closeFailure());
 }
 
 test "jsonl: flush returns the writer's error, and deinit over a writer only flushes it" {
@@ -604,6 +653,7 @@ test "jsonl: flush returns the writer's error, and deinit over a writer only flu
     try stuck.sink.write(io, &record);
     try expect.failure(error.WriteFailed, stuck.flush(io));
     stuck.deinit(io);
+    try expect.equal(@as(?blackbox.LogFile.CloseError, error.WriteFailed), stuck.closeFailure());
 
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();

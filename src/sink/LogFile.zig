@@ -59,8 +59,9 @@ pub const State = union(enum) {
     open: Opened,
     /// Why the last open failed. The next record tries again.
     failed: OpenError,
-    /// `deinit` closed it: every later record fails, and none opens the file again.
-    closed,
+    /// `deinit` closed it: every later record fails, and none opens the file again. Why what was left was not
+    /// written, where it was not.
+    closed: ?CloseError,
 };
 
 /// The file as it is open, owned and closed by the sink, and the writer that appends to it.
@@ -76,6 +77,10 @@ pub const Opened = struct {
 
 /// What opening the file fails with.
 pub const OpenError = Io.File.OpenError || Io.File.LengthError || Io.File.Writer.SeekError;
+
+/// Why what a sink held as it closed was not written: the file's own reason, or `WriteFailed` for a writer of the
+/// caller's, which keeps its own.
+pub const CloseError = Io.File.Writer.Error || Io.Writer.Error;
 
 /// Why a file was not rotated, or an old one not deleted.
 pub const RotateError = OpenError || Io.Dir.OpenError || Io.Dir.RenamePreserveError || input.DeleteError || error{
@@ -126,6 +131,14 @@ pub fn rotationFailure(f: *const LogFile) ?RotateError {
     };
 }
 
+/// Why what was left was not written as `deinit` closed the file; null where it was, and before.
+pub fn closeFailure(f: *const LogFile) ?CloseError {
+    return switch (f.state) {
+        .closed => |why| why,
+        .open, .failed => null,
+    };
+}
+
 /// Hands what is held to the file. With none open nothing is held.
 pub fn flush(f: *LogFile) Io.Writer.Error!void {
     switch (f.state) {
@@ -134,17 +147,19 @@ pub fn flush(f: *LogFile) Io.Writer.Error!void {
     }
 }
 
-/// Writes what is left as best it can and closes the file for good.
+/// Writes what is left and closes the file for good; `closeFailure` says why, where it could not be written. A cancel
+/// waits: it ends the task's next wait after this one.
 pub fn deinit(f: *LogFile, io: Io) void {
-    // glint-ignore: Z026 -- `flush` is where a program reads this error; the file closes all the same
-    f.flush() catch |err| switch (err) {
-        error.WriteFailed => {},
-    };
+    const protection = io.swapCancelProtection(.blocked);
+    defer _ = io.swapCancelProtection(protection);
     switch (f.state) {
-        .open => |*o| o.file.deinit(io),
-        .failed, .closed => {},
+        .open => |*o| {
+            const why: ?CloseError = if (closeFile(o, io)) |_| null else |err| if (o.writer.err) |cause| cause else err;
+            f.state = .{ .closed = why };
+        },
+        .failed => f.state = .{ .closed = null },
+        .closed => {},
     }
-    f.state = .closed;
 }
 
 /// Where a record made at `at` goes: the file opened again first if that was asked, or if the last open failed.
@@ -409,8 +424,7 @@ fn turn(o: *Opened, size: usize, locked: *bool) Io.Writer.Error!void {
             else => |e| return t.failed(e),
         };
         if (named != null and named.? == t.inode) {
-            // glint-ignore: Z026 -- the hand-off after it asks for the length too, and reports what it meets
-            const length = w.file.length(io) catch return;
+            const length = w.file.length(io) catch |err| return t.failed(err);
             if (!t.due(length, size)) return;
             if (t.wait > 0) {
                 t.wait -= 1;

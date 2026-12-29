@@ -246,8 +246,9 @@ JSON (bytes that are not UTF-8 become U+FFFD), and a text the record's limit cut
 named as a member the record has already is written with a number after its name (`level_2`). The
 sink writes to any `*std.Io.Writer`, or appends to a [file](#files), with `rotation` or with `reopen` for
 logrotate's rename-and-signal convention.
-`flush` hands on what the sink holds and returns the write's error; `deinit` writes what is left as
-best it can and closes the file, and a record that comes after fails and is counted:
+`flush` hands on what the sink holds and returns the write's error; `deinit` writes what is left and
+closes the file (`closeFailure` says why, where it could not be written), and a record that comes after
+fails and is counted:
 
 <!-- BEGIN GENERATED zig build docs -- jsonl -->
 ```zig

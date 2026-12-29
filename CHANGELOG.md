@@ -30,6 +30,7 @@ All notable changes to blackbox are documented here. The format follows
 - `rotation` in the options of `TextSink.open` and `JsonlSink.open`: the file is renamed to its name and a number at a size, each period or both, and the oldest past `keep` are deleted. No line is cut or lost at the change, the new file has the old one's permissions, and `rotationFailure` says why a change failed.
 - `TextSink.open` appends to a file, with `flush`, `deinit`, `reopen` and `openFailure` as `JsonlSink` has them.
 - `blackbox.Output` and `blackbox.LogFile`, where those sinks write, for a sink of a program's own.
+- `closeFailure` on `TextSink`, `JsonlSink`, `blackbox.Output` and `blackbox.LogFile`: why what a sink held as `deinit` closed it was not written (`blackbox.LogFile.CloseError`).
 - `Logger.setLevels` changes the levels written, by scope, while the program logs; `Logger.setSinkLevels` does so for one sink. No call takes a lock or writes an atomic for it, and one that is off costs what it did.
 - `blackbox.Levels`: a level for every scope and others for some, `off` among them. `Levels.parse` reads one from text, `info,http=debug,db=off`, and names the part it refuses; `{f}` writes it back.
 - `enabled` on a scope's calls and on a span: whether a record at a level would be written now.
@@ -42,6 +43,7 @@ All notable changes to blackbox are documented here. The format follows
 - The text sink escapes the control characters of Latin-1 (a terminal takes U+009B as an escape sequence's start), line and paragraph separators, the marks that turn the direction of text, and bytes that are not UTF-8. It wrote them as they were.
 - The JSON Lines sink and the chronicle sink write DEL and the control characters of Latin-1 as `\u00..`. JSON lets them stand, and a terminal the line was read in acted on them.
 - `rotation` deletes the old files past `keep` once the new file is open. Where that cannot be made, the file renamed keeps the records written to it until then, with `keep = 0` too.
+- A `JsonlSink` closed by a canceled task writes what it holds, and the cancel ends the task's next wait.
 
 ## [0.2.1] - 2026-12-27
 

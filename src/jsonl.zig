@@ -97,6 +97,11 @@ pub const JsonlSink = struct {
         return self.output.rotationFailure();
     }
 
+    /// Why `deinit` could not write what was left; null where it could, and before.
+    pub fn closeFailure(self: *const JsonlSink) ?blackbox.LogFile.CloseError {
+        return self.output.closeFailure();
+    }
+
     /// Hands what the sink holds to the file or the writer. A queued logger is stopped first. With no
     /// file open the sink holds nothing.
     pub fn flush(self: *JsonlSink, io: Io) Io.Writer.Error!void {
@@ -105,7 +110,8 @@ pub const JsonlSink = struct {
         return self.output.flush();
     }
 
-    /// Writes what is left as best it can, then closes the file. A sink over a writer only flushes it.
+    /// Writes what is left, then closes the file; `closeFailure` says why, where it could not be written. A sink
+    /// over a writer only flushes it.
     /// Called once the logger no longer writes to it: a record that comes after fails, is counted, and
     /// does not open the file again.
     pub fn deinit(self: *JsonlSink, io: Io) void {
