@@ -57,6 +57,26 @@ const Cell = enum(u64) {
     }
 };
 
+/// The threshold of every scope with no cell in the low 8 bits, and in the high 56 how many changes there have
+/// been: a reader tells a change by the count, since a level may be back at what it was.
+const Default = enum(u64) {
+    _,
+
+    fn of(lowest: Threshold) Default {
+        return @fromBackingInt(@backingInt(lowest));
+    }
+
+    /// What follows it: one change more, to `lowest`.
+    fn next(default: Default, lowest: Threshold) Default {
+        const changes = (@backingInt(default) >> 8) +% 1;
+        return @fromBackingInt((changes << 8) | @backingInt(lowest));
+    }
+
+    fn threshold(default: Default) Threshold {
+        return @fromBackingInt(@truncate(@backingInt(default)));
+    }
+};
+
 /// How many of the cells a reader looks at: past them every one is free.
 const Used = enum(u32) {
     none = 0,
@@ -79,7 +99,7 @@ pub const Key = enum(u64) {
 
 /// The threshold of a scope with no cell. Stored after the cells of a change, so a reader that finds the new one
 /// finds them.
-default: aegis.Atomic(Threshold),
+default: aegis.Atomic(Default),
 used: aegis.Atomic(Used) = .init(.none),
 /// Two for each scope that may have a level of its own (`cellsFor`); the owner's to free.
 cells: []aegis.Atomic(Cell),
@@ -96,33 +116,39 @@ pub fn cellsFor(scopes: u16) usize {
 /// A filter with one level for every scope, over cells of the caller's.
 pub fn init(cells: []Storage, level: ?Level) Filter {
     for (cells) |*cell| cell.* = .init(.free);
-    return .{ .default = .init(.of(level)), .cells = cells };
+    return .{ .default = .init(.of(.of(level))), .cells = cells };
 }
 
 /// The threshold of the scope `key` names.
 pub fn thresholdOf(filter: *const Filter, key: Key) Threshold {
     while (true) {
         const default = filter.default.load(.acquire);
-        for (filter.cells[0..@backingInt(filter.used.load(.acquire))]) |*cell| {
-            const held = cell.load(.acquire);
-            if (held.key() == @backingInt(key)) return held.threshold();
-        }
-        // Another by now: the scope may have had a cell since the first was read, and given it up.
-        if (filter.default.load(.monotonic) == default) return default;
+        if (filter.held(key)) |own| return own;
+        // Changed by now: the scope may have had a cell since the first was read, and given it up.
+        if (filter.default.load(.monotonic) == default) return default.threshold();
     }
+}
+
+/// The threshold in the cell of the scope `key` names, if it has one.
+fn held(filter: *const Filter, key: Key) ?Threshold {
+    for (filter.cells[0..@backingInt(filter.used.load(.acquire))]) |*cell| {
+        const found = cell.load(.acquire);
+        if (found.key() == @backingInt(key)) return found.threshold();
+    }
+    return null;
 }
 
 /// Whether any scope has another level than the default's, and the lowest threshold there is. Read by the task
 /// that changes the filter.
 pub fn extent(filter: *const Filter) struct { scoped: bool, lowest: Threshold } {
-    const default = filter.default.load(.monotonic);
+    const default = filter.default.load(.monotonic).threshold();
     var lowest = default;
     var scoped = false;
     for (filter.cells) |*cell| {
-        const held = cell.load(.monotonic);
-        if (held == .free or held.threshold() == default) continue;
+        const kept = cell.load(.monotonic);
+        if (kept == .free or kept.threshold() == default) continue;
         scoped = true;
-        lowest = lowest.lower(held.threshold());
+        lowest = lowest.lower(kept.threshold());
     }
     return .{ .scoped = scoped, .lowest = lowest };
 }
@@ -133,14 +159,14 @@ pub fn set(filter: *Filter, levels: Levels) error{TooManyScopes}!void {
     var distinct: usize = 0;
     for (0..levels.scopes.len) |i| distinct += @intFromBool(isLast(levels.scopes, i));
     if (distinct > filter.cells.len / 2) return error.TooManyScopes;
-    const from = filter.default.load(.monotonic);
+    const default = filter.default.load(.monotonic);
     const to: Threshold = .of(levels.default);
     // The scopes named no more. One at the level for every scope as it stands needs no cell to stay there; any
     // other goes to the new one in its cell, since with none it would be at the old one until that is stored.
     for (filter.cells) |*cell| {
-        const held = cell.load(.monotonic);
-        if (held == .free or names(levels.scopes, held)) continue;
-        cell.store(if (held.threshold() == from) .free else held.at(to), .release);
+        const kept = cell.load(.monotonic);
+        if (kept == .free or names(levels.scopes, kept)) continue;
+        cell.store(if (kept.threshold() == default.threshold()) .free else kept.at(to), .release);
     }
     for (levels.scopes, 0..) |scope, i| {
         if (!isLast(levels.scopes, i)) continue;
@@ -152,7 +178,7 @@ pub fn set(filter: *Filter, levels: Levels) error{TooManyScopes}!void {
         used = n;
     };
     filter.used.store(.of(used), .release);
-    filter.default.store(to, .release);
+    filter.default.store(default.next(to), .release);
 }
 
 /// Whether no scope after `i` has its name: a scope named twice has the last level.
@@ -172,9 +198,9 @@ fn names(scopes: []const Levels.Scope, cell: Cell) bool {
 fn cellFor(filter: *Filter, key: Key) *aegis.Atomic(Cell) {
     var free: ?*aegis.Atomic(Cell) = null;
     for (filter.cells) |*cell| {
-        const held = cell.load(.monotonic);
-        if (held.key() == @backingInt(key)) return cell;
-        if (held == .free and free == null) free = cell;
+        const kept = cell.load(.monotonic);
+        if (kept.key() == @backingInt(key)) return cell;
+        if (kept == .free and free == null) free = cell;
     }
     return free orelse aegis.assert.never("blackbox: the scopes were counted against the cells");
 }
@@ -218,6 +244,24 @@ test "with no scope apart after a change, no scope is looked up, and none after 
     try expect.equal(Threshold.of(.warn), filter.thresholdOf(.of("a")));
     try filter.set(.{ .default = .info });
     try expect.equal(Used.none, filter.used.load(.monotonic));
+    try expect.equal(Threshold.of(.info), filter.thresholdOf(.of("a")));
+}
+
+test "a level that is back at what it was is a change to a reader that began before" {
+    const a: Levels.Scope = .{ .name = "a", .level = .info };
+    var cells: [2]Storage = undefined;
+    var filter: Filter = .init(&cells, .trace);
+    try filter.set(.{ .default = .err, .scopes = &.{a} });
+    // What a reader of `a` does, with the changes between its steps: `a` has no cell as it looks, and the level
+    // for every other scope, which `a` was at no time held to, is the one it read first.
+    const first = filter.default.load(.acquire);
+    try filter.set(.{ .default = .trace });
+    try filter.set(.{ .default = .debug });
+    try expect.equal(@as(?Threshold, null), filter.held(.of("a")));
+    try filter.set(.{ .default = .err, .scopes = &.{a} });
+    const last = filter.default.load(.monotonic);
+    try expect.equal(first.threshold(), last.threshold());
+    try std.testing.expect(first != last);
     try expect.equal(Threshold.of(.info), filter.thresholdOf(.of("a")));
 }
 
