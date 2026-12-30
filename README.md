@@ -10,7 +10,7 @@ handed where it is used. Built on aegis and almanac.
 ## Install
 
 Requires Zig 0.17.1. Fetch with
-`zig fetch --save "git+https://github.com/pedronaugusto/blackbox#v0.2.1"`, and take `blackbox`,
+`zig fetch --save "git+https://github.com/pedronaugusto/blackbox#v0.3.0"`, and take `blackbox`,
 on aegis and almanac, in your `build.zig`:
 
 ```zig

@@ -5,6 +5,8 @@ All notable changes to blackbox are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-30
+
 ### Breaking
 
 - `blackbox.Logger.Options` has three more fields with defaults, `max_scope_levels`, `limit` and `keep`, and `blackbox.Logger.Status` one more, `limited`; `blackbox.Logger.drainer` is the future of a task that returns nothing, and `blackbox.Logger.core` holds a gate and filters in place of its `level`.
@@ -37,6 +39,10 @@ All notable changes to blackbox are documented here. The format follows
 - `with(fields)` on a scope's calls: the same calls with those fields first in every record and in every span begun from them. `Scoped(.http).With(Fields)` names the type.
 - `at(@src())` on a scope's calls and on a span: the record carries the call's file, line and function (`Site.source`), written by the text sink as `source=src/main.zig:42` and by the JSON Lines sink as `slog` writes `source`.
 - `Level.parse` reads a level's name, and `Level.name` gives it.
+
+### Changed
+
+- Pins aegis 0.7.0, almanac 0.3.0, strand 0.19.0 and chronicle 0.14.0.
 
 ### Fixed
 
