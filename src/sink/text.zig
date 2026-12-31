@@ -152,9 +152,14 @@ const Line = struct {
 
 /// One record as one line, its newline included: `options.columns` in their order.
 pub fn render(w: *std.Io.Writer, record: *const Record, options: TextSink.Options) std.Io.Writer.Error!void {
+    try renderRow(w, record, options);
+    try w.writeByte('\n');
+}
+
+/// `render` without the newline: for a message whose end its receiver knows.
+pub fn renderRow(w: *std.Io.Writer, record: *const Record, options: TextSink.Options) std.Io.Writer.Error!void {
     var row: Row = .{ .t = .{ .writer = w, .mode = options.color }, .symbols = options.symbols };
     for (options.columns) |column| try row.write(column, record, options);
-    try w.writeByte('\n');
 }
 
 /// What a column writes, and the space before all but the first.
@@ -229,7 +234,7 @@ const Row = struct {
 };
 
 /// A record's time, or its time of day alone; outside almanac's calendar its nanoseconds.
-fn when(w: *std.Io.Writer, at: almanac.Timestamp, offset: ?almanac.Offset, of_day: bool) std.Io.Writer.Error!void {
+pub fn when(w: *std.Io.Writer, at: almanac.Timestamp, offset: ?almanac.Offset, of_day: bool) std.Io.Writer.Error!void {
     if (of_day) {
         const civil = almanac.instant.toDateTime(at, offset orelse .utc) catch return w.print("{d}", .{at.raw()});
         return civil.time.format(w);
@@ -241,7 +246,7 @@ fn when(w: *std.Io.Writer, at: almanac.Timestamp, offset: ?almanac.Offset, of_da
 }
 
 /// A level as syslog's severity (RFC 5424, 6.2.1), whose debug is its lowest.
-fn priority(level: Level) u8 {
+pub fn priority(level: Level) u8 {
     return switch (level) {
         .trace, .debug => 7,
         .info => 6,

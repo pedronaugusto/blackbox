@@ -10,8 +10,8 @@ In: levels (`trace`, `debug`, `info`, `warn`, `err`), scopes as enum literals, a
 scope, and run-time levels by scope and by sink; typed fields from an anonymous struct (integers, floats,
 booleans, enums, errors, strings, optionals, aegis scalars, almanac's values, any type with `format`, and
 structs, tagged unions, lists and stack traces of those); fields bound to a logger; spans that join a trace
-over W3C Trace Context; a `std.log` backend; sinks for text (logfmt's shape), JSON Lines, OTLP and a
-chronicle journal, text and JSON Lines to files that rotate; delivery at the call or queued; a limit on
+over W3C Trace Context; a `std.log` backend; sinks for text (logfmt's shape), JSON Lines, OTLP, a chronicle
+journal and the system's own log (journald, syslog, the Windows event log), text and JSON Lines to files that rotate; delivery at the call or queued; a limit on
 what one callsite writes, and the last low-level records kept for an error.
 
 Out, by decision:
@@ -23,10 +23,9 @@ Out, by decision:
 - A pattern language for a line's layout: the text sink takes the columns it writes, in order, and any other
   shape is a sink of the program's own.
 - Tail sampling, a trace kept for how it ended: that is a collector's, which sees the whole trace.
-- journald's socket, macOS's unified log and the Windows event log. journald takes datagrams on a Unix
-  socket, which `std.Io` has not; the other two are system calls outside `std.Io`, the first with a format
-  its compiler makes and the second with a message file installed beside the program. A service under systemd
-  has its levels all the same: the text sink's `priority` column writes the `<6>` journald reads off stdout.
+- macOS's unified log, whose format its compiler makes from the call's own text.
+- syslog over TCP or TLS: a connection with its retries is a log shipper's, which reads a file or listens
+  on the machine.
 
 ## Records
 
@@ -169,6 +168,22 @@ whether the path still names its file, and follows. A file is deleted only when 
 digits, its number is `keep` or more below the newest, and it is a regular file. blackbox does this on
 `std.Io` alone: what it needs is a rename that refuses to replace, which std has, and a log synced to disk at
 every record is chronicle's, so a package for durable files would add a dependency and no guarantee.
+
+**The system's own logs** (`JournaldSink`, `SyslogSink`, `EventLogSink`) are the one place where blackbox calls the
+system itself (`src/sys`): a Unix datagram and an event of the Windows log have no slot in `std.Io`. What each
+makes of a record:
+
+- journald gets fields, not a line, so a query by status or trace reads what the call gave. Every value goes in
+  the protocol's form with a length, never in its shorter one that ends at a line break, so no value can begin a
+  field. An entry too long for a datagram goes as a sealed file in memory, as systemd's library sends it.
+- syslog gets the text sink's line after the head its receiver expects: a daemon on the machine the form its C
+  library writes, which those daemons all read, and one over UDP RFC 5424's. A message is cut to the caller's
+  buffer, since a receiver cuts what is past its own limit and does not say so.
+- An event of the Windows log gets the line as its one string. No message file is installed: .NET's, which Windows
+  has, prints that string alone, and one command registers it.
+
+A send never blocks its thread. Where the receiver's queue is full the call sleeps through its `Io` and tries again, for
+a time the caller sets, and then the record is lost and counted as any sink's failure is.
 
 **Text a stranger wrote** reaches a line only escaped. In the text sink that is every control character of
 ASCII and Latin-1 (a terminal takes U+009B as `ESC [`), the line and paragraph separators, the marks that

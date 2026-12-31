@@ -1,8 +1,8 @@
 # blackbox
 
 blackbox: logging and tracing for Zig. Structured records with levels and typed fields, spans that
-join a trace between services, a `std.log` backend, and sinks for text, JSON Lines, files that rotate and
-OpenTelemetry; delivery at the call, or through queues a drain task renders. A
+join a trace between services, a `std.log` backend, and sinks for text, JSON Lines, files that rotate, the
+system's own log and OpenTelemetry; delivery at the call, or through queues a drain task renders. A
 secret cannot reach a log (refused at compile time), no record is lost silently (dropped records
 are counted and reported), and there is no thread-local context: a span or a producer is a value
 handed where it is used. Built on aegis and almanac.
@@ -215,6 +215,31 @@ var journal: blackbox.TextSink = .init(&stdout.interface, .{ .columns = &.{ .pri
 `.names = .{ .level = "severity", .msg = "message" }`. Any other shape is a [`Sink`](src/Sink.zig) of the
 program's own.
 
+### The system's log
+
+`JournaldSink` writes to systemd's journal, each field of a record as a field of the entry, so
+`journalctl SCOPE=http STATUS=500` finds it. `SyslogSink` writes to this machine's syslog daemon, or to one over UDP
+(`.to = .{ .udp = address }`). `EventLogSink` writes to the Windows event log; its
+[source](src/sink/event_log.zig) is registered once for a machine. Each is in every build, and its `open` says where the
+system has no such log:
+
+<!-- BEGIN GENERATED zig build docs -- system -->
+```zig
+var journal: ?blackbox.JournaldSink = blackbox.JournaldSink.open(io, gpa, .{ .identifier = "shop" }) catch |err| switch (err) {
+    // No systemd here: the console has the records.
+    error.NoReceiver, error.Unsupported => null,
+    else => |e| return e,
+};
+defer if (journal) |*j| j.deinit();
+var logger: blackbox.Logger = try .init(gpa, &.{if (journal) |*j| &j.sink else &console.sink}, .{});
+defer logger.deinit(io);
+logger.scoped(.http).info(io, "answered", .{ .status = 200, .path = "/index.html" });
+```
+<!-- END GENERATED -->
+
+A record the log would not take is counted as a sink's failure (`Logger.sinkStatus`), after the call waited `patience`
+for a log that is behind.
+
 ### Files
 
 `TextSink.open` and `JsonlSink.open` append to a file, at its end as it is each time and under its advisory
@@ -361,6 +386,7 @@ logger (`Logger.sinkStatus`). The sink's two are read while nothing logs to it; 
 - It samples no trace of its own: a limit counts a callsite's records, and a span under another service's has
   that one's sampling.
 - It compresses no old file and sends none away.
+- It sends syslog over no TCP and no TLS, and has no sink for macOS's unified log.
 - It reads no log back, and no environment: the text sink's colour is the caller's to choose.
 - It does not build for 32-bit x86.
 

@@ -25,6 +25,12 @@ pub const Frames = @import("encode.zig").Frames;
 pub const symbols = @import("sink/symbols.zig");
 pub const TextSink = @import("sink/text.zig").TextSink;
 pub const Column = @import("sink/text.zig").Column;
+/// systemd's journal, an entry with fields for each record.
+pub const JournaldSink = @import("sink/journald.zig").JournaldSink;
+/// A syslog daemon, on this machine or over UDP.
+pub const SyslogSink = @import("sink/syslog.zig").SyslogSink;
+/// The Windows event log.
+pub const EventLogSink = @import("sink/event_log.zig").EventLogSink;
 pub const Lines = @import("sink/Lines.zig");
 pub const LogFile = @import("sink/LogFile.zig");
 pub const Output = @import("sink/Output.zig");
@@ -59,6 +65,9 @@ test {
     _ = @import("sink/input.zig");
     _ = @import("sink/escape.zig");
     _ = @import("sink/symbols.zig");
+    _ = @import("sink/journald.zig");
+    _ = @import("sink/syslog.zig");
+    _ = @import("sink/event_log.zig");
     _ = Stack;
     _ = Logger;
     _ = std_log;

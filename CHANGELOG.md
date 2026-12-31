@@ -5,6 +5,12 @@ All notable changes to blackbox are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `blackbox.JournaldSink`: each record as an entry of systemd's journal, its level, scope, time, place, ids and every field of it a field of the entry, over journald's own protocol and with no library.
+- `blackbox.SyslogSink`: each record as a message to this machine's syslog daemon, in the form its C library sends, or to one over UDP in RFC 5424's.
+- `blackbox.EventLogSink`: each record as an event of the Windows event log.
+
 ## [0.3.0] - 2026-12-30
 
 ### Breaking

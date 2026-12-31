@@ -43,6 +43,24 @@ pub fn main(init: std.process.Init) !void {
     try limited(gpa, io);
     try columns(gpa, io);
     try queued(gpa, io);
+    try system(gpa, io);
+}
+
+fn system(gpa: std.mem.Allocator, io: std.Io) !void {
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    var console: blackbox.TextSink = .init(&out.writer, .{});
+    // --- README:system ---
+    var journal: ?blackbox.JournaldSink = blackbox.JournaldSink.open(io, gpa, .{ .identifier = "shop" }) catch |err| switch (err) {
+        // No systemd here: the console has the records.
+        error.NoReceiver, error.Unsupported => null,
+        else => |e| return e,
+    };
+    defer if (journal) |*j| j.deinit();
+    var logger: blackbox.Logger = try .init(gpa, &.{if (journal) |*j| &j.sink else &console.sink}, .{});
+    defer logger.deinit(io);
+    logger.scoped(.http).info(io, "answered", .{ .status = 200, .path = "/index.html" });
+    // --- README:system ---
 }
 
 fn levels(gpa: std.mem.Allocator, io: std.Io) !void {

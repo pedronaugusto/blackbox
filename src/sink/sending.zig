@@ -1,0 +1,32 @@
+//! What the sinks that send a datagram for a record share: how long one waits for a receiver that is behind.
+const std = @import("std");
+const Io = std.Io;
+const aegis = @import("aegis");
+const unix_datagram = @import("../sys/unix_datagram.zig");
+
+pub const Patience = aegis.units.Duration(.millisecond, u32);
+pub const default_patience: Patience = .literal("100ms");
+
+/// Whether anything is at `path`: a sink says at its opening that the log it is for is not on this machine.
+pub fn present(io: Io, path: []const u8) (error{NoReceiver} || Io.Cancelable)!void {
+    Io.Dir.cwd().access(io, path, .{}) catch |err| switch (err) {
+        error.Canceled => return error.Canceled,
+        error.FileNotFound => return error.NoReceiver,
+        // It may still be sent to.
+        else => {},
+    };
+}
+
+/// Sends `bytes`, again each millisecond while the receiver's queue is full, for `patience`.
+pub fn unix(io: Io, sender: *const unix_datagram.Sender, bytes: []const u8, patience: Patience) (unix_datagram.SendError || Io.Cancelable)!void {
+    var left = patience.raw();
+    while (true) {
+        sender.send(bytes) catch |err| {
+            if (err != error.WouldBlock or left == 0) return err;
+            left -= 1;
+            try io.sleep(.fromMilliseconds(1), .awake);
+            continue;
+        };
+        return;
+    }
+}
