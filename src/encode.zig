@@ -529,7 +529,7 @@ pub fn text(dest: []u8, bytes: []const u8, allot: usize) Written {
 }
 
 /// The length of `prefix` without a UTF-8 sequence its cut left incomplete at its end.
-fn whole(prefix: []const u8) usize {
+pub fn whole(prefix: []const u8) usize {
     var n = prefix.len;
     var back: usize = 0;
     while (n > 0 and back < 4) : (back += 1) {

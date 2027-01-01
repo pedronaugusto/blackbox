@@ -15,7 +15,8 @@
 //! leaves half a record; the cancellation stays pending for its next cancellation point.
 //!
 //! A value's `format` runs once to be measured and again as its record is written, that time under the
-//! queue's or the scratch buffer's lock, and a sink runs under its own, so neither ever logs to the
+//! queue's or the scratch buffer's lock; with a tail, as it is written for the tail, under none, and for a record
+//! longer than the tail takes, four times in all. A sink runs under its own, so neither ever logs to the
 //! logger it is called by, nor through `std.log` routed there.
 const Core = @This();
 const std = @import("std");
@@ -34,6 +35,7 @@ const encode = @import("encode.zig");
 const queue = @import("queue.zig");
 const Kept = @import("Kept.zig");
 const Limiter = @import("Limiter.zig");
+const Tail = @import("Tail.zig");
 
 pub const Options = struct {
     /// The lowest level written, in every scope and to every sink. `Logger.setLevels` gives a scope a level
@@ -50,6 +52,8 @@ pub const Options = struct {
     limit: ?Limiter.Limit = null,
     /// The records below the levels written to keep for an error; none when null.
     keep: ?Kept.Keep = null,
+    /// The newest records to hold for a crash handler (`Logger.tail`); none when null.
+    tail: ?Tail.Options = null,
 };
 
 pub const Delivery = union(enum) { sync, queued: Queued };
@@ -73,6 +77,8 @@ pub const Status = struct {
     cut: Records,
     /// Records `Options.limit` left out.
     limited: Records,
+    /// Records the tail has not, each place tried being a stopped thread's.
+    not_in_tail: Records,
     /// Records logged through `std.log` before a core was installed.
     before_install: Records,
 };
@@ -105,6 +111,8 @@ pub const Verdict = enum {
     write,
     /// It is kept for an error (`Options.keep`).
     keep,
+    /// Only the tail holds it (`Options.tail`).
+    tail,
 };
 
 const DrainState = enum(u8) { idle, running, stopped };
@@ -199,8 +207,10 @@ dropped: aegis.Atomic(Records) = .init(.fromRaw(0)),
 dropped_reported: aegis.Atomic(Records) = .init(.fromRaw(0)),
 cut: aegis.Atomic(Records) = .init(.fromRaw(0)),
 limited: aegis.Atomic(Records) = .init(.fromRaw(0)),
+not_in_tail: aegis.Atomic(Records) = .init(.fromRaw(0)),
 limiter: ?Limiter,
 kept: ?Kept,
+tail: ?Tail,
 
 pub fn init(gpa: Allocator, sinks: []const *Sink, options: Options) error{OutOfMemory}!Core {
     aegis.assert.invariant(options.max_record.compare(.literal("1KiB")) != .lt, "blackbox: max_record is at least 1 KiB");
@@ -229,7 +239,9 @@ pub fn init(gpa: Allocator, sinks: []const *Sink, options: Options) error{OutOfM
     errdefer sources.deinit(gpa);
     var limiter: ?Limiter = if (options.limit) |limit| try Limiter.init(gpa, limit) else null;
     errdefer if (limiter) |*l| l.deinit(gpa);
-    const kept: ?Kept = if (options.keep) |keep| try Kept.init(gpa, keep, options.max_record.raw()) else null;
+    var kept: ?Kept = if (options.keep) |keep| try Kept.init(gpa, keep, options.max_record.raw()) else null;
+    errdefer if (kept) |*k| k.deinit(gpa);
+    const tail: ?Tail = if (options.tail) |t| try Tail.init(gpa, t) else null;
     var core: Core = .{
         .gpa = gpa,
         .slots = slots,
@@ -242,6 +254,7 @@ pub fn init(gpa: Allocator, sinks: []const *Sink, options: Options) error{OutOfM
         .consumer = .init(.{ .local = local, .sources = sources }),
         .limiter = limiter,
         .kept = kept,
+        .tail = tail,
     };
     core.gate = .init(core.gateNow());
     return core;
@@ -262,6 +275,7 @@ pub fn deinit(core: *Core, io: Io) void {
     core.gpa.free(core.scratch.teardown().*);
     if (core.limiter) |*limiter| limiter.deinit(core.gpa);
     if (core.kept) |*kept| kept.deinit(core.gpa);
+    if (core.tail) |*tail| tail.deinit(core.gpa);
     core.gpa.free(core.slots);
     core.gpa.free(core.cells);
     core.* = undefined;
@@ -296,9 +310,10 @@ fn gateNow(core: *const Core) Gate {
         }
         lowest = lowest.higher(sinks);
     }
-    // A record below the levels may be kept, and one within them past its callsite's limit.
+    // A record below the levels may be kept or held in the tail, and one within them past its callsite's limit.
     if (core.kept) |*kept| lowest = lowest.lower(.of(kept.keep.level));
-    return .of(lowest, looks_up or core.kept != null or core.limiter != null);
+    if (core.tail) |*tail| lowest = lowest.lower(.of(tail.options.level));
+    return .of(lowest, looks_up or core.kept != null or core.tail != null or core.limiter != null);
 }
 
 /// What becomes of a record at `level` in `scope`, as things are now and before any limit: the one answer for a
@@ -315,6 +330,7 @@ fn lookUp(core: *const Core, level: Level, scope: []const u8) Verdict {
     @branchHint(.unlikely);
     if (core.admitsIn(level, scope)) return .write;
     if (core.kept) |*kept| if (level.passes(kept.keep.level)) return .keep;
+    if (core.tail) |*tail| if (level.passes(tail.options.level)) return .tail;
     return .no;
 }
 
@@ -355,6 +371,7 @@ pub fn status(core: *const Core) Status {
         .dropped = core.dropped.load(.monotonic),
         .cut = core.cut.load(.monotonic),
         .limited = core.limited.load(.monotonic),
+        .not_in_tail = core.not_in_tail.load(.monotonic),
         .before_install = before_install.load(.monotonic),
     };
 }
@@ -439,12 +456,45 @@ fn leftOutSite(level: Level) *const Site {
     };
 }
 
-/// A record ready to write (`len` and `write`), to where its verdict and its target's delivery take it: `.write`
-/// or `.keep`. The caller has blocked cancellation.
+/// A record ready to write (`len`, `write` and `cutInto`), to where its verdict and its target's delivery take it.
+/// The caller has blocked cancellation.
 pub fn deliver(target: Target, io: Io, verdict: Verdict, encoded: anytype) void {
-    const core = target.of();
-    if (verdict == .keep) {
+    if (target.of().tail) |*tail| {
         @branchHint(.unlikely);
+        if (encoded.head.site.level.passes(tail.options.level)) return holdAndSend(target, io, verdict, tail, encoded);
+    }
+    send(target, io, verdict, encoded);
+}
+
+/// Into the tail first, before any lock is taken: a record that then waits for a full queue, is dropped by one, or
+/// waits behind a sink that hangs is there already. One longer than the tail takes is encoded for it apart.
+noinline fn holdAndSend(target: Target, io: Io, verdict: Verdict, tail: *Tail, encoded: anytype) void {
+    var bytes: [Tail.longest]u8 = undefined;
+    if (encoded.len() > bytes.len) {
+        target.of().hold(tail, bytes[0..encoded.cutInto(&bytes)]);
+        return send(target, io, verdict, encoded);
+    }
+    const w = encoded.write(&bytes);
+    target.of().hold(tail, bytes[0..w.used]);
+    const written: Written = .{ .bytes = bytes[0..w.used], .cut = w.cut };
+    send(target, io, verdict, &written);
+}
+
+fn hold(core: *Core, tail: *Tail, record: []const u8) void {
+    if (!tail.add(record)) _ = core.not_in_tail.fetchAddWrapping(.fromRaw(1), .monotonic);
+}
+
+/// The newest records the tail holds, as lines.
+pub fn writeTail(core: *const Core, w: *Io.Writer) Io.Writer.Error!void {
+    if (core.tail) |*tail| try tail.write(w);
+}
+
+/// To the sinks or to the kept records, as the verdict says.
+fn send(target: Target, io: Io, verdict: Verdict, encoded: anytype) void {
+    const core = target.of();
+    if (verdict != .write) {
+        @branchHint(.unlikely);
+        if (verdict != .keep) return;
         const kept = if (core.kept) |*kept| kept else return;
         if (kept.add(io, encoded)) core.countCut();
         return;
@@ -457,6 +507,21 @@ pub fn deliver(target: Target, io: Io, verdict: Verdict, encoded: anytype) void 
         },
     }
 }
+
+/// A record encoded already.
+const Written = struct {
+    bytes: []const u8,
+    cut: bool,
+
+    pub fn len(w: *const Written) usize {
+        return w.bytes.len;
+    }
+
+    pub fn write(w: *const Written, dest: []u8) struct { used: usize, cut: bool } {
+        @memcpy(dest[0..w.bytes.len], w.bytes);
+        return .{ .used = w.bytes.len, .cut = w.cut };
+    }
+};
 
 /// A record whose fields were encoded before: a span's.
 pub const Raw = struct {
@@ -475,6 +540,11 @@ pub const Raw = struct {
         Record.writeEnded(dest[Record.header_bytes + r.payload.len ..][0..Record.ended_bytes], r.ended);
         Record.writeHeader(dest[0..Record.header_bytes], r.head, r.len(), r.count);
         return .{ .used = r.len(), .cut = r.cut };
+    }
+
+    /// Of a span's record, which is never long enough to be cut again.
+    fn cutInto(_: *const Raw, _: []u8) usize {
+        aegis.assert.never("blackbox: a span's record is longer than the tail takes");
     }
 };
 
@@ -503,6 +573,13 @@ pub fn Encoded(comptime Fields: type) type {
             const used = Record.header_bytes + p.used;
             Record.writeHeader(dest[0..Record.header_bytes], e.head, used, p.count);
             return .{ .used = used, .cut = p.cut };
+        }
+
+        /// Writes what of it fits into `dest`, measured anew for that; returns the bytes used.
+        fn cutInto(e: *const @This(), dest: []u8) usize {
+            const limit = dest.len - Record.header_bytes;
+            const m = encode.measure(e.fields, limit);
+            return (Encoded(Fields){ .head = e.head, .fields = e.fields, .measure = &m, .limit = limit }).write(dest).used;
         }
     };
 }
@@ -830,6 +907,7 @@ fn renderInternal(core: *Core, io: Io, site: *const Site, fields: anytype, skip:
     const m = encode.measure(fields, 256);
     const p = encode.put(bytes[Record.header_bytes..], fields, &m, 256);
     Record.writeHeader(bytes[0..Record.header_bytes], .{ .site = site, .at = almanac.now(io) }, Record.header_bytes + p.used, p.count);
+    if (core.tail) |*tail| if (site.level.passes(tail.options.level)) core.hold(tail, bytes[0 .. Record.header_bytes + p.used]);
     const record = Record.read(&bytes);
     for (core.slots, 0..) |*slot, i| {
         if (skip == i or !takes(slot, site.level, site.scope)) continue;

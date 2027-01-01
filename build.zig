@@ -200,6 +200,13 @@ pub fn dev(b: *std.Build, tools: type) void {
     });
     test_step.dependOn(&b.addRunArtifact(floors).step);
     check.dependOn(&floors.step);
+    // The handlers a program sets at its root, and the crashes it does not come back from.
+    const tail_crash = b.addExecutable(.{
+        .name = "tail-crash",
+        .root_module = b.createModule(.{ .root_source_file = p.path("src/testing/tail_crash.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "blackbox", .module = blackbox }} }),
+    });
+    test_step.dependOn(&b.addRunArtifact(tail_crash).step);
+    check.dependOn(&tail_crash.step);
     // A secret logged by accident does not compile, nor does a field of a type no record holds.
     if (test_filter == null or std.mem.find(u8, "secret", test_filter.?) != null) {
         for (rejections, 0..) |message, case| {

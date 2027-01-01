@@ -190,6 +190,42 @@ defer logger.deinit(io);
 `logger.writeKept(io)` writes the kept records at any other time. A release build's compile-time floor is info, so
 there `std_options` lowers the floor of a scope whose debug records are to be kept.
 
+What was logged last before a crash is what a queue or a sink had not written yet. `tail` holds the newest records
+in memory for the program's own panic or fault handler:
+
+<!-- BEGIN GENERATED zig build docs -- tail-option -->
+```zig
+// The newest 16 KiB of lines, debug records among them whatever the sinks are given.
+var logger: blackbox.Logger = try .init(gpa, &.{&text.sink}, .{ .level = .info, .tail = .{ .level = .debug } });
+defer logger.deinit(io);
+```
+<!-- END GENERATED -->
+
+<!-- BEGIN GENERATED zig build docs -- tail -->
+```zig
+pub const panic = std.debug.FullPanic(panicked);
+
+/// Writes the newest records, then what std writes of a panic.
+fn panicked(message: []const u8, address: ?usize) noreturn {
+    var buffer: [256]u8 = undefined;
+    var stderr = std.Io.File.stderr().writerStreaming(std.Options.debug_io, &buffer);
+    if (in_a_crash) |logger| logger.tail(&stderr.interface) catch |err| switch (err) {
+        error.WriteFailed => std.debug.defaultPanic(message, address),
+    };
+    stderr.interface.flush() catch |err| switch (err) {
+        error.WriteFailed => std.debug.defaultPanic(message, address),
+    };
+    std.debug.defaultPanic(message, address);
+}
+```
+<!-- END GENERATED -->
+
+`Logger.tail` allocates nothing, takes no lock and waits for no thread, so a handler may call it wherever the program
+stopped, in the middle of a log call too. It writes the text sink's lines, each of at most 1 KiB; a longer record is
+cut there alone and goes whole to the sinks. It has the records of every thread and producer, those a full queue
+dropped among them, and not the one a crash interrupts while it is being encoded. A call below the logger's level and
+at the tail's or above is encoded for the tail alone; one below both costs the one comparison it did.
+
 An error's trace is a field as well. A sink writes its addresses, or, with `.symbols = true` in its options, the
 file, line and function at each:
 

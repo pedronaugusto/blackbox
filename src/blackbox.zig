@@ -60,6 +60,7 @@ test {
     _ = @import("Record.zig");
     _ = @import("queue.zig");
     _ = @import("Limiter.zig");
+    _ = @import("Tail.zig");
     _ = @import("Kept.zig");
     _ = @import("sink/text.zig");
     _ = @import("sink/input.zig");

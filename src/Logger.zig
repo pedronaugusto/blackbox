@@ -23,6 +23,7 @@ pub const Status = Core.Status;
 pub const SinkStatus = Core.SinkStatus;
 pub const Limit = @import("Limiter.zig").Limit;
 pub const Keep = @import("Kept.zig").Keep;
+pub const Tail = @import("Tail.zig").Options;
 
 core: Core,
 /// Private: the task `start` made, until `stop` joins it.
@@ -122,6 +123,14 @@ pub fn flush(logger: *Logger, io: Io) void {
 /// failure the program notices without logging one. Nothing when none are kept.
 pub fn writeKept(logger: *Logger, io: Io) void {
     logger.core.writeKept(io);
+}
+
+/// Writes the newest records (`Options.tail`) as the text sink's lines, the oldest of them first and each of at most
+/// 1 KiB, to `writer`: for a panic's or a fault's handler. It allocates nothing, takes no lock and waits for no
+/// thread, so it may be called from a signal handler, with any thread stopped anywhere, this one in the middle of a
+/// log call too. A record still being encoded is not in it. Nothing without `Options.tail`.
+pub fn tail(logger: *const Logger, writer: *Io.Writer) Io.Writer.Error!void {
+    return logger.core.writeTail(writer);
 }
 
 pub fn status(logger: *const Logger) Status {

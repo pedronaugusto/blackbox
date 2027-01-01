@@ -84,6 +84,16 @@
       "region": "columns",
       "imports": []
     },
+    "zig build docs -- tail-option": {
+      "source": "examples/usage.zig",
+      "region": "tail-option",
+      "imports": []
+    },
+    "zig build docs -- tail": {
+      "source": "examples/usage.zig",
+      "region": "tail",
+      "imports": []
+    },
     "zig build docs -- system": {
       "source": "examples/usage.zig",
       "region": "system",

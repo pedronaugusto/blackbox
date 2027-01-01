@@ -102,6 +102,26 @@ callsite, whatever their values, since comparing values would cost more than wri
 limit's are never held back, nor is a span. The kept records are those below their level: encoded into a ring
 that overwrites its oldest, and written before the first record at `err` rendered after them, or when asked.
 
+## The newest records, for a crash handler
+
+`Options.tail` holds what was logged last, for `Logger.tail` to write from a panic's or a fault's handler. The
+kept records are no answer to that: their ring stands under a lock, which the thread that crashed may hold, and a
+task with an `Io` takes them out.
+
+- **One ring for all threads**, in granules of 128 bytes: a stamp and 120 bytes of a record. A call reserves as many
+  positions as its record takes with one atomic add, which is also the order the records are read in, claims each
+  granule by its stamp, copies, and stamps them done. It waits for nobody: where a granule is still another call's, a
+  lap behind, it reserves anew, some times over, and the record is counted (`Status.not_in_tail`) if that never helps.
+- **A reader takes nothing and trusts nothing**: a record counts only where every stamp is its own before its bytes
+  were read and after. So one half written, and one written over meanwhile, is left out, and the handler may stand in
+  the middle of the call that was writing it.
+- **Encoded once, before any lock.** A record the tail takes is encoded on the caller's stack, held, and sent on as
+  those bytes, so one that then waits for a full queue, is dropped by it, or stands behind a sink that hangs is there
+  already. One longer than a line of the tail, 1 KiB, is encoded for it apart, cut, and then as before: the cut is the
+  tail's alone. The record a crash interrupts while it is being encoded is the one left out.
+- **A level of its own**, whatever the logger's and the sinks' are. A call between the two is encoded for the tail
+  alone; one below both costs the comparison it always did. What a callsite's limit leaves out is not there.
+
 ## Delivery
 
 `.sync` renders a record to each sink at the call, each sink behind its own lock through the call's

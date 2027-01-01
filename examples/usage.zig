@@ -10,6 +10,26 @@ pub const std_options: std.Options = .{
     .log_level = .debug,
 };
 
+/// The logger whose newest records a panic writes, while there is one.
+var in_a_crash: ?*const blackbox.Logger = null;
+
+// --- README:tail ---
+pub const panic = std.debug.FullPanic(panicked);
+
+/// Writes the newest records, then what std writes of a panic.
+fn panicked(message: []const u8, address: ?usize) noreturn {
+    var buffer: [256]u8 = undefined;
+    var stderr = std.Io.File.stderr().writerStreaming(std.Options.debug_io, &buffer);
+    if (in_a_crash) |logger| logger.tail(&stderr.interface) catch |err| switch (err) {
+        error.WriteFailed => std.debug.defaultPanic(message, address),
+    };
+    stderr.interface.flush() catch |err| switch (err) {
+        error.WriteFailed => std.debug.defaultPanic(message, address),
+    };
+    std.debug.defaultPanic(message, address);
+}
+// --- README:tail ---
+
 pub fn main(init: std.process.Init) !void {
     const gpa = init.gpa;
     const io = init.io;
@@ -41,6 +61,7 @@ pub fn main(init: std.process.Init) !void {
     try joined(gpa, io);
     try shapes(gpa, io);
     try limited(gpa, io);
+    try crashing(gpa, io);
     try columns(gpa, io);
     try queued(gpa, io);
     try system(gpa, io);
@@ -141,6 +162,27 @@ fn shapes(gpa: std.mem.Allocator, io: std.Io) !void {
     request.warn(io, "slow", .{ .took_ms = 900 });
     // --- README:bound ---
     if (std.mem.count(u8, out.written(), "\n") != 3) return error.Lines;
+}
+
+/// The newest records, held for a crash.
+fn crashing(gpa: std.mem.Allocator, io: std.Io) !void {
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    var text: blackbox.TextSink = .init(&out.writer, .{});
+    // --- README:tail-option ---
+    // The newest 16 KiB of lines, debug records among them whatever the sinks are given.
+    var logger: blackbox.Logger = try .init(gpa, &.{&text.sink}, .{ .level = .info, .tail = .{ .level = .debug } });
+    defer logger.deinit(io);
+    // --- README:tail-option ---
+    in_a_crash = &logger;
+    defer in_a_crash = null;
+    const log = logger.scoped(.http);
+    log.debug(io, "read", .{ .bytes = 512 });
+    log.info(io, "answered", .{ .status = 200 });
+    var newest: std.Io.Writer.Allocating = .init(gpa);
+    defer newest.deinit();
+    try logger.tail(&newest.writer);
+    if (std.mem.count(u8, newest.written(), "\n") != 2 or std.mem.count(u8, out.written(), "\n") != 1) return error.Lines;
 }
 
 /// A callsite held to a rate, debug records kept for an error, and the error's trace.
