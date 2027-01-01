@@ -2,6 +2,13 @@
   "profile": "strict",
   "seams": [
     {
+      "module": "src/sys/",
+      "rules": [
+        "P007"
+      ],
+      "reason": "the calls a system's own log takes and std.Io has none for: a Unix datagram socket, a file in memory, the Windows event log, and this process's number"
+    },
+    {
       "file": "src/sink/input.zig",
       "rules": [
         "A009"

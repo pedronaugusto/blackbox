@@ -2,7 +2,7 @@
 const gantry = @import("gantry");
 
 pub const layers: []const gantry.rules.Layer = &.{
-    .{ .name = "system", .patterns = &.{ "src/sys/unix_datagram.zig", "src/sys/event_log.zig" } },
+    .{ .name = "system", .patterns = &.{ "src/sys/unix_datagram.zig", "src/sys/event_log.zig", "src/sys/process.zig" } },
     .{ .name = "vocabulary", .patterns = &.{ "src/level.zig", "src/ids.zig", "src/options.zig", "src/Levels.zig", "src/Filter.zig", "src/TraceContext.zig" } },
     .{ .name = "record", .patterns = &.{ "src/Site.zig", "src/Stack.zig", "src/encode.zig", "src/Record.zig", "src/queue.zig", "src/Kept.zig", "src/Limiter.zig" } },
     .{ .name = "sink", .patterns = &.{ "src/Sink.zig", "src/sink/Lines.zig", "src/sink/input.zig", "src/sink/LogFile.zig", "src/sink/Output.zig", "src/sink/escape.zig", "src/sink/symbols.zig", "src/sink/text.zig", "src/sink/sending.zig", "src/sink/journald.zig", "src/sink/syslog.zig", "src/sink/event_log.zig" } },
@@ -69,6 +69,7 @@ pub const required = [_][]const u8{
     "src/sink/event_log.zig",
     "src/sys/unix_datagram.zig",
     "src/sys/event_log.zig",
+    "src/sys/process.zig",
     "src/Core.zig",
     "src/scoped.zig",
     "src/Logger.zig",

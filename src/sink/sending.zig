@@ -17,14 +17,17 @@ pub fn present(io: Io, path: []const u8) (error{NoReceiver} || Io.Cancelable)!vo
     };
 }
 
-/// Sends `content`, again each millisecond while the receiver's queue is full, for `patience`.
+/// How long one waits before it sends again.
+const pause: Patience = .literal("1ms");
+
+/// Sends `content`, again after each `pause` while the receiver's queue is full, for `patience`.
 pub fn unix(io: Io, sender: *const unix_datagram.Sender, content: unix_datagram.Content, patience: Patience) (unix_datagram.SendError || Io.Cancelable)!void {
-    var left = patience.raw();
+    var left = patience;
     while (true) {
         sender.send(content) catch |err| {
-            if (err != error.WouldBlock or left == 0) return err;
-            left -= 1;
-            try io.sleep(.fromMilliseconds(1), .awake);
+            if (err != error.WouldBlock) return err;
+            left = left.sub(pause) catch return err;
+            try io.sleep(pause.toIoDuration(), .awake);
             continue;
         };
         return;

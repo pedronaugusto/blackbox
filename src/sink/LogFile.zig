@@ -346,8 +346,8 @@ fn endLastLine(o: *Opened) Io.Writer.Error!void {
     o.joins = false;
 }
 
-/// A rotated file as it is written.
-const Turning = struct {
+/// Private: a rotated file as it is written.
+pub const Turning = struct {
     dir: aegis.own.Unowned(Io.Dir),
     path: []const u8,
     rotation: Rotation,

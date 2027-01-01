@@ -20,6 +20,7 @@ const Sink = @import("../Sink.zig");
 const Record = @import("../Record.zig");
 const text = @import("text.zig");
 const sending = @import("sending.zig");
+const process = @import("../sys/process.zig");
 const unix_datagram = @import("../sys/unix_datagram.zig");
 
 const os = builtin.target.os.tag;
@@ -86,7 +87,8 @@ pub const SyslogSink = struct {
         patience: sending.Patience = sending.default_patience,
     };
 
-    const To = union(enum) {
+    /// Private: what is open to the daemon.
+    pub const To = union(enum) {
         unix: unix_datagram.Sender,
         udp: struct { socket: Socket, address: Io.net.IpAddress },
     };
@@ -137,7 +139,7 @@ pub const SyslogSink = struct {
 
     fn write(sink: *Sink, io: Io, record: *const Record) Sink.WriteError!void {
         const self: *SyslogSink = @alignCast(@fieldParentPtr("sink", sink));
-        var message = render(self.buffer, record, self.options, if (self.to == .udp) .rfc5424 else .rfc3164, processId());
+        var message = render(self.buffer, record, self.options, if (self.to == .udp) .rfc5424 else .rfc3164, process.id());
         while (true) {
             self.send(io, message) catch |err| switch (err) {
                 error.Canceled => return error.Canceled,
@@ -167,7 +169,8 @@ pub const SyslogSink = struct {
     fn flush(_: *Sink, _: Io) Sink.WriteError!void {}
 };
 
-const Socket = aegis.own.OwnedIo(Io.net.Socket, closeSocket);
+/// Private: the socket messages go over UDP from.
+pub const Socket = aegis.own.OwnedIo(Io.net.Socket, closeSocket);
 
 fn closeSocket(socket: *Io.net.Socket, io: Io) void {
     socket.close(io);
@@ -189,23 +192,15 @@ fn anyPort(address: *const Io.net.IpAddress) Io.net.IpAddress {
     };
 }
 
-fn processId() u32 {
-    return switch (os) {
-        .windows => std.os.windows.GetCurrentProcessId(),
-        .linux => @intCast(std.os.linux.getpid()),
-        else => @intCast(std.c.getpid()),
-    };
-}
-
 const Form = enum { rfc3164, rfc5424 };
 
 /// What a message that did not fit ends in.
 const ellipsis = "…";
 
 /// One record as one message in `buffer`, cut where it does not fit.
-fn render(buffer: []u8, record: *const Record, options: SyslogSink.Options, form: Form, process: u32) []const u8 {
+fn render(buffer: []u8, record: *const Record, options: SyslogSink.Options, form: Form, pid: u32) []const u8 {
     var w: Writer = .fixed(buffer);
-    put(&w, record, options, form, process) catch return cut(buffer, buffer.len);
+    put(&w, record, options, form, pid) catch return cut(buffer, buffer.len);
     return w.buffered();
 }
 
@@ -217,23 +212,26 @@ fn cut(buffer: []u8, len: usize) []const u8 {
     return buffer[0 .. end + ellipsis.len];
 }
 
-fn put(w: *Writer, record: *const Record, options: SyslogSink.Options, form: Form, process: u32) Writer.Error!void {
+/// RFC 3164's time, as the C library writes it: a day under ten has a space before it.
+const local_time: almanac.Pattern(almanac.DateTime, .write) = .literal("%b %e %T ");
+
+fn put(w: *Writer, record: *const Record, options: SyslogSink.Options, form: Form, pid: u32) Writer.Error!void {
     try w.print("<{d}>", .{@as(u32, @backingInt(options.facility)) * 8 + text.priority(record.level)});
     const offset: almanac.Offset = if (options.zone) |zone| zone.offsetAt(record.at) catch .utc else .utc;
     switch (form) {
         .rfc3164 => {
-            if (almanac.instant.toDateTime(record.at, offset)) |civil| {
-                const months = "JanFebMarAprMayJunJulAugSepOctNovDec";
-                const month: usize = civil.date.month.raw();
-                try w.print("{s} {d:>2} {d:0>2}:{d:0>2}:{d:0>2} ", .{ months[3 * (month - 1) ..][0..3], civil.date.day.raw(), civil.time.hour.raw(), civil.time.minute.raw(), civil.time.second.raw() });
-            } else |_| {}
+            // A time past the calendar's years is left out: the daemon gives a message without one its own.
+            const civil: ?almanac.DateTime = if (almanac.instant.toDateTime(record.at, offset)) |at| at else |err| switch (err) {
+                error.OutOfRange => null,
+            };
+            if (civil) |at| try w.print("{f}", .{local_time.of(at, .{})});
             try identifier(w, options.identifier);
-            try w.print("[{d}]: ", .{process});
+            try w.print("[{d}]: ", .{pid});
         },
         .rfc5424 => {
             try w.writeAll("1 ");
             // Six digits of a second are what it takes.
-            const at: almanac.Timestamp = .fromRaw(record.at.raw() - @mod(record.at.raw(), std.time.ns_per_us));
+            const at = record.at.floor(.literal("1us"));
             almanac.text.writeTimestamp(w, at, if (options.zone == null) null else offset) catch |err| switch (err) {
                 error.WriteFailed => return error.WriteFailed,
                 else => try w.writeByte('-'),
@@ -242,7 +240,7 @@ fn put(w: *Writer, record: *const Record, options: SyslogSink.Options, form: For
             try printable(w, options.hostname orelse "", 255);
             try w.writeByte(' ');
             try identifier(w, options.identifier);
-            try w.print(" {d} - - ", .{process});
+            try w.print(" {d} - - ", .{pid});
         },
     }
     try text.renderRow(w, record, .{ .columns = options.columns, .zone = options.zone, .symbols = options.symbols });
@@ -263,10 +261,14 @@ const Site = @import("../Site.zig");
 const encode = @import("../encode.zig");
 
 fn rendered(buffer: []u8, fields: anytype, options: SyslogSink.Options, form: Form) []const u8 {
+    return renderedAt(buffer, .fromRaw(1_699_351_330_123_456_789), fields, options, form);
+}
+
+fn renderedAt(buffer: []u8, at: almanac.Timestamp, fields: anytype, options: SyslogSink.Options, form: Form) []const u8 {
     var bytes: [Record.header_bytes + 2048]u8 = undefined;
     const m = encode.measure(fields, 2048);
     const p = encode.put(bytes[Record.header_bytes..], fields, &m, 2048);
-    Record.writeHeader(bytes[0..Record.header_bytes], .{ .site = Site.of(.warn, .http, "slow"), .at = .fromRaw(1_699_351_330_123_456_789) }, Record.header_bytes + p.used, p.count);
+    Record.writeHeader(bytes[0..Record.header_bytes], .{ .site = Site.of(.warn, .http, "slow"), .at = at }, Record.header_bytes + p.used, p.count);
     const record = Record.read(&bytes);
     return render(buffer, &record, options, form, 4711);
 }
@@ -278,6 +280,13 @@ test "a message in the form of a daemon's own machine, and in RFC 5424's" {
     try testing.expectEqualStrings("<12>1 2023-11-07T10:02:10.123456Z web-1 shop 4711 - - http: slow to=\"a\\x0a<0>b\"", rendered(&buffer, .{ .to = "a\n<0>b" }, .{ .identifier = "shop", .hostname = "web-1" }, .rfc5424));
     // A name of nothing is none: the parts are told by their place.
     try testing.expectEqualStrings("<12>1 2023-11-07T10:02:10.123456Z - - 4711 - - http: slow", rendered(&buffer, .{}, .{ .identifier = "", .hostname = "" }, .rfc5424));
+}
+
+test "a message whose time no calendar has is sent without one" {
+    var buffer: [512]u8 = undefined;
+    const at: almanac.Timestamp = .fromRaw(std.math.maxInt(i96));
+    try testing.expectEqualStrings("<12>shop[4711]: http: slow", renderedAt(&buffer, at, .{}, .{ .identifier = "shop" }, .rfc3164));
+    try testing.expectEqualStrings("<12>1 - - shop 4711 - - http: slow", renderedAt(&buffer, at, .{}, .{ .identifier = "shop" }, .rfc5424));
 }
 
 test "a message past its buffer is cut between two characters, and says so" {
