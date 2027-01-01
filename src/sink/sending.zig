@@ -2,7 +2,7 @@
 const std = @import("std");
 const Io = std.Io;
 const aegis = @import("aegis");
-const unix_datagram = @import("../sys/unix_datagram.zig");
+const unix_datagram = @import("../sys.zig").unix_datagram;
 
 pub const Patience = aegis.units.Duration(.millisecond, u32);
 pub const default_patience: Patience = .literal("100ms");

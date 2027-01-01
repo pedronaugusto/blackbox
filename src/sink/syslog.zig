@@ -20,8 +20,8 @@ const Sink = @import("../Sink.zig");
 const Record = @import("../Record.zig");
 const text = @import("text.zig");
 const sending = @import("sending.zig");
-const process = @import("../sys/process.zig");
-const unix_datagram = @import("../sys/unix_datagram.zig");
+const process = @import("../sys.zig").process;
+const unix_datagram = @import("../sys.zig").unix_datagram;
 
 const os = builtin.target.os.tag;
 

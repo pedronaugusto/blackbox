@@ -17,7 +17,7 @@ const encode = @import("../encode.zig");
 const ids = @import("../ids.zig");
 const text = @import("text.zig");
 const sending = @import("sending.zig");
-const unix_datagram = @import("../sys/unix_datagram.zig");
+const unix_datagram = @import("../sys.zig").unix_datagram;
 
 /// Sends each record to systemd's journal as an entry with fields. Linux.
 pub const JournaldSink = struct {

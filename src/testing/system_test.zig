@@ -6,7 +6,7 @@ const Io = std.Io;
 const posix = std.posix;
 const testing = std.testing;
 const blackbox = @import("../blackbox.zig");
-const unix_datagram = @import("../sys/unix_datagram.zig");
+const unix_datagram = @import("../sys.zig").unix_datagram;
 
 const os = builtin.target.os.tag;
 

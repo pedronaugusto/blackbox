@@ -15,7 +15,7 @@ const Writer = Io.Writer;
 const Sink = @import("../Sink.zig");
 const Record = @import("../Record.zig");
 const text = @import("text.zig");
-const event_log = @import("../sys/event_log.zig");
+const event_log = @import("../sys.zig").event_log;
 
 /// Writes each record to the Windows event log as one event. Windows.
 pub const EventLogSink = struct {
