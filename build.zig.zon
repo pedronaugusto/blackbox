@@ -1,6 +1,6 @@
 .{
     .name = .blackbox,
-    .version = "0.3.0",
+    .version = "0.4.0",
     .minimum_zig_version = "0.17.1",
     .fingerprint = 0xbd0f6e760e8d8214,
     .paths = .{ "build.zig", "build.zig.zon", "src", "README.md", "CHANGELOG.md", "LICENSE" },
@@ -15,15 +15,15 @@
         },
         // JSON for blackbox_jsonl, the JSON Lines sink: fetched when a build asks `jsonl` for it.
         .strand = .{
-            .url = "git+https://github.com/pedronaugusto/strand?ref=v0.19.0#9d5d94451ea47699229c833f9eb68a834115b6a5",
-            .hash = "strand-0.19.0-8LNWVq-WNACr_GnYVpw656NfSinkk8jA78MbYgzgsLqy",
+            .url = "git+https://github.com/pedronaugusto/strand?ref=v0.21.0#393de4959c5c2912c0ddfaac747ce3fc29ba1707",
+            .hash = "strand-0.21.0-8LNWVtVNOQAVTcC7LzpY3LFi6-t6yUdBaunp2BRGi3oF",
             .lazy = true,
         },
         // The chronicle sink's journal, for blackbox_chronicle: fetched when a build asks `chronicle`
         // for it.
         .chronicle = .{
-            .url = "git+https://github.com/pedronaugusto/chronicle?ref=v0.14.0#a3b65261c2541dfd25603226b50e9a4d86a3095e",
-            .hash = "chronicle-0.14.0-cnph1KfDHADrrmzmdXsvyxJR5j3S8S42WIbWMlOZ3-4O",
+            .url = "git+https://github.com/pedronaugusto/chronicle?ref=v0.16.0#f32ec3f165999e23e664d412f166ff7584746b4a",
+            .hash = "chronicle-0.16.0-cnph1K80HQDlgK5vtCiC4nnsoe_3HD6fZpEvKnA6yNZe",
             .lazy = true,
         },
     },
@@ -35,8 +35,8 @@
     },
     .tools = .{
         .preflight = .{
-            .url = "git+https://github.com/pedronaugusto/preflight?ref=v0.27.1#f137bc487c92033e92ae3cfcbc48b33df5b81e86",
-            .hash = "preflight-0.27.1-LX1ZwhTbSgA7XURqZEEbqXlBcubjLkqYPHHtNZ3mFO3d",
+            .url = "git+https://github.com/pedronaugusto/preflight?ref=v0.28.1#33f5b90fee310441ec88ee654b5074f76d8b14ad",
+            .hash = "preflight-0.28.1-LX1Zwnz7SwCjm9fUlSsgExoFMLZKirYMukAoWeVVS1C-",
         },
     },
 }

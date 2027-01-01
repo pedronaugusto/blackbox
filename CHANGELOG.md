@@ -5,11 +5,21 @@ All notable changes to blackbox are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2027-01-01
+
+### Breaking
+
+- The JSON Lines sink is on strand 0.21 and the chronicle sink on chronicle 0.16: a program that uses either beside blackbox moves to it.
+
 ### Added
 
 - `blackbox.JournaldSink`: each record as an entry of systemd's journal, its level, scope, time, place, ids and every field of it a field of the entry, over journald's own protocol and with no library.
 - `blackbox.SyslogSink`: each record as a message to this machine's syslog daemon, in the form its C library sends, or to one over UDP in RFC 5424's.
 - `blackbox.EventLogSink`: each record as an event of the Windows event log.
+
+### Changed
+
+- Pins strand 0.21.0 and chronicle 0.16.0; developed on preflight 0.28.1.
 
 ## [0.3.0] - 2026-12-30
 
