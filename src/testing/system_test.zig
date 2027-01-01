@@ -33,6 +33,8 @@ const Daemon = struct {
     }
 
     fn stop(d: *Daemon) void {
+        // None was started.
+        if (!unix_datagram.available) return;
         _ = posix.system.close(d.socket);
         testing.allocator.free(d.path);
         d.tmp.cleanup();
