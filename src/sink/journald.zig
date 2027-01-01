@@ -67,24 +67,29 @@ pub const JournaldSink = struct {
 
     fn write(sink: *Sink, io: Io, record: *const Record) Sink.WriteError!void {
         const self: *JournaldSink = @alignCast(@fieldParentPtr("sink", sink));
-        self.entry.clearRetainingCapacity();
-        render(&self.entry, record, self.options) catch {
-            self.failure = error.OutOfMemory;
-            return error.WriteFailed;
-        };
-        const entry = self.entry.written();
-        sending.unix(io, &self.sender, entry, self.options.patience) catch |err| switch (err) {
+        self.send(io, record) catch |err| switch (err) {
             error.Canceled => return error.Canceled,
-            error.MessageOversize => self.sender.sendAsFile(entry) catch |of_file| {
-                self.failure = of_file;
-                return error.WriteFailed;
-            },
             else => |e| {
                 self.failure = e;
                 return error.WriteFailed;
             },
         };
         self.failure = null;
+    }
+
+    fn send(self: *JournaldSink, io: Io, record: *const Record) (SendError || Io.Cancelable)!void {
+        self.entry.clearRetainingCapacity();
+        render(&self.entry, record, self.options) catch return error.OutOfMemory;
+        const entry = self.entry.written();
+        sending.unix(io, &self.sender, .{ .bytes = entry }, self.options.patience) catch |err| switch (err) {
+            // More than a datagram takes, or than the kernel finds room for in one piece.
+            error.MessageOversize, error.SystemResources => {
+                var file: unix_datagram.File = try .of(entry);
+                defer file.close();
+                try sending.unix(io, &self.sender, .{ .file = &file }, self.options.patience);
+            },
+            else => |e| return e,
+        };
     }
 
     fn flush(_: *Sink, _: Io) Sink.WriteError!void {}

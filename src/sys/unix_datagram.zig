@@ -36,6 +36,56 @@ pub const SendError = error{
     Unexpected,
 };
 
+/// What one datagram holds.
+pub const Content = union(enum) {
+    bytes: []const u8,
+    /// Nothing but the file, which the receiver reads.
+    file: *const File,
+};
+
+/// Bytes as a file in memory that nobody can change, as journald asks of one it is sent: for more than a datagram
+/// takes. Linux; on any other system there is none, and the bytes stay too long.
+pub const File = struct {
+    handle: if (os == .linux) posix.fd_t else void,
+
+    pub const OfError = error{ MessageOversize, SystemResources, Unexpected };
+
+    pub fn of(bytes: []const u8) OfError!File {
+        if (os != .linux) return error.MessageOversize;
+        const made = linux.memfd_create("blackbox", linux.MFD.CLOEXEC | linux.MFD.ALLOW_SEALING);
+        var file: File = .{
+            .handle = switch (posix.errno(made)) {
+                .SUCCESS => @intCast(made), // safe: a descriptor, the call having succeeded
+                .MFILE, .NFILE, .NOMEM => return error.SystemResources,
+                // Before Linux 3.17.
+                .NOSYS => return error.MessageOversize,
+                else => |e| return posix.unexpectedErrno(e),
+            },
+        };
+        errdefer file.close();
+        var rest = bytes;
+        while (rest.len > 0) {
+            const wrote = linux.write(file.handle, rest.ptr, rest.len);
+            switch (posix.errno(wrote)) {
+                .SUCCESS => rest = rest[wrote..],
+                .INTR => {},
+                .NOMEM, .NOSPC => return error.SystemResources,
+                else => |e| return posix.unexpectedErrno(e),
+            }
+        }
+        const seals = linux.F.SEAL_SEAL | linux.F.SEAL_SHRINK | linux.F.SEAL_GROW | linux.F.SEAL_WRITE;
+        return switch (posix.errno(linux.fcntl(file.handle, linux.F.ADD_SEALS, seals))) {
+            .SUCCESS => file,
+            else => |e| posix.unexpectedErrno(e),
+        };
+    }
+
+    pub fn close(file: *File) void {
+        if (os == .linux) _ = linux.close(file.handle);
+        file.* = undefined;
+    }
+};
+
 /// The socket, and the path each of its datagrams goes to: looked up at every send, so a receiver that was started
 /// again at the same path is found.
 pub const Sender = struct {
@@ -73,40 +123,15 @@ pub const Sender = struct {
     }
 
     /// One datagram, whole or not at all.
-    pub fn send(s: *const Sender, bytes: []const u8) SendError!void {
-        return s.sendWith(bytes, &.{});
-    }
-
-    /// One datagram that holds nothing but a file of `bytes`, which its receiver reads: for more than a datagram
-    /// takes. The file is in memory and can be changed by nobody once it is sent, as journald asks of one. Linux.
-    pub fn sendAsFile(s: *const Sender, bytes: []const u8) SendError!void {
-        if (os != .linux) return error.MessageOversize;
-        const made = linux.memfd_create("blackbox", linux.MFD.CLOEXEC | linux.MFD.ALLOW_SEALING);
-        const file: i32 = switch (posix.errno(made)) {
-            .SUCCESS => @intCast(made),
-            .MFILE, .NFILE, .NOMEM => return error.SystemResources,
-            // Before Linux 3.17.
-            .NOSYS => return error.MessageOversize,
-            else => |e| return posix.unexpectedErrno(e),
-        };
-        defer _ = linux.close(file);
-        var rest = bytes;
-        while (rest.len > 0) {
-            const wrote = linux.write(file, rest.ptr, rest.len);
-            switch (posix.errno(wrote)) {
-                .SUCCESS => rest = rest[wrote..],
-                .INTR => {},
-                .NOMEM, .NOSPC => return error.SystemResources,
-                else => |e| return posix.unexpectedErrno(e),
-            }
+    pub fn send(s: *const Sender, content: Content) SendError!void {
+        switch (content) {
+            .bytes => |bytes| return s.sendWith(bytes, &.{}),
+            .file => |file| {
+                if (os != .linux) aegis.assert.never("no such file was made here");
+                const control: FileMessage = .{ .file = file.handle };
+                return s.sendWith("", std.mem.asBytes(&control));
+            },
         }
-        const seals = linux.F.SEAL_SEAL | linux.F.SEAL_SHRINK | linux.F.SEAL_GROW | linux.F.SEAL_WRITE;
-        switch (posix.errno(linux.fcntl(file, linux.F.ADD_SEALS, seals))) {
-            .SUCCESS => {},
-            else => |e| return posix.unexpectedErrno(e),
-        }
-        const control: FileMessage = .{ .file = file };
-        return s.sendWith("", std.mem.asBytes(&control));
     }
 
     /// The control message that hands a file on: `cmsghdr` and one descriptor.

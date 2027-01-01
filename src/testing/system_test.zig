@@ -40,6 +40,7 @@ const Daemon = struct {
 
     /// The datagram that waits.
     fn take(d: *const Daemon, buffer: []u8) ![]const u8 {
+        if (!unix_datagram.available) return error.Nothing;
         const got = posix.system.recvfrom(d.socket, buffer.ptr, buffer.len, posix.MSG.DONTWAIT, null, null);
         if (posix.errno(got) != .SUCCESS) return error.Nothing;
         return buffer[0..@intCast(got)];
@@ -112,9 +113,17 @@ test "a daemon that is not there is told of at the opening, and one that goes at
     try testing.expectEqual(error.NoReceiver, sink.sendFailure().?);
 }
 
-test "over UDP a message is RFC 5424's" {
+test "over UDP a message is RFC 5424's, to an address of either family" {
+    try overUdp(.{ .ip4 = .loopback(0) });
+    overUdp(.{ .ip6 = .loopback(0) }) catch |err| switch (err) {
+        // A machine without IPv6.
+        error.AddressUnavailable, error.AddressFamilyUnsupported => {},
+        else => |e| return e,
+    };
+}
+
+fn overUdp(any: Io.net.IpAddress) !void {
     const io = testing.io;
-    const any: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     const receiver = try any.bind(io, .{ .mode = .dgram });
     defer receiver.close(io);
     var buffer: [2048]u8 = undefined;

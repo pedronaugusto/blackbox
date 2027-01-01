@@ -1,5 +1,6 @@
 {
   "site": {"description": "Structured logging for Zig: levels, scopes, fields and spans, lock-free producers, text, JSON lines and chronicle sinks", "category": "logging", "license": "MIT"},
+  "policy": "family",
   "test_dependencies": [
     "shakedown"
   ],
@@ -81,6 +82,11 @@
     "zig build docs -- columns": {
       "source": "examples/usage.zig",
       "region": "columns",
+      "imports": []
+    },
+    "zig build docs -- system": {
+      "source": "examples/usage.zig",
+      "region": "system",
       "imports": []
     },
     "zig build docs -- rotated": {

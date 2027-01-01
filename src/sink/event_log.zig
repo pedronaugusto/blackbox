@@ -100,14 +100,13 @@ fn eventText(gpa: std.mem.Allocator, line: []const u8) error{OutOfMemory}![:0]u1
     var last: usize = 0;
     while (at < line.len) {
         last = units.items.len;
-        // A line the text sink writes is UTF-8.
-        const len = std.unicode.utf8ByteSequenceLength(line[at]) catch 1;
-        const character = std.unicode.utf8Decode(line[at..@min(at + len, line.len)]) catch std.unicode.replacement_character;
-        if (character == '%' and at + 1 < line.len and std.ascii.isDigit(line[at + 1])) {
+        // A line the text sink writes is UTF-8; what is not would be a character of its own here.
+        const len = @min(std.unicode.utf8ByteSequenceLength(line[at]) catch 1, line.len - at);
+        if (line[at] == '%' and at + 1 < line.len and std.ascii.isDigit(line[at + 1])) {
             try units.appendSlice(gpa, &.{ '\\', 'x', '2', '5' });
         } else {
-            var pair: [2]u16 = undefined;
-            const written = std.unicode.utf16EncodeCodepoint(character, &pair);
+            var pair: [2]u16 = .{ std.unicode.replacement_character, 0 };
+            const written = std.unicode.utf8ToUtf16Le(&pair, line[at..][0..len]) catch 1;
             try units.appendSlice(gpa, pair[0..written]);
         }
         if (units.items.len >= text_max) {
@@ -133,6 +132,7 @@ fn expectText(wanted: []const u8, line: []const u8) !void {
 test "an event's text names no string of the event, and is cut whole" {
     try expectText("http: 50\\x251 of 100% \u{1f600}", "http: 50%1 of 100% \u{1f600}");
     try expectText("", "");
+    try expectText("a\u{fffd}b\u{fffd}", "a\xffb\xe2\x80");
     const long = try testing.allocator.alloc(u8, 40_000);
     defer testing.allocator.free(long);
     @memset(long, 'a');

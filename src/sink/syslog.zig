@@ -88,7 +88,7 @@ pub const SyslogSink = struct {
 
     const To = union(enum) {
         unix: unix_datagram.Sender,
-        udp: struct { socket: aegis.own.Socket, address: Io.net.IpAddress },
+        udp: struct { socket: Socket, address: Io.net.IpAddress },
     };
 
     /// `NoReceiver`: nothing is at the path. `Unsupported`: `.local` where the system has no syslog.
@@ -107,7 +107,10 @@ pub const SyslogSink = struct {
         const to: To = switch (options.to) {
             .local => .{ .unix = try at(io, localPath() orelse return error.Unsupported) },
             .path => |path| .{ .unix = try at(io, path) },
-            .udp => |address| .{ .udp = .{ .address = address, .socket = .init(try anyPort(&address).bind(io, .{ .mode = .dgram })) } },
+            .udp => |address| udp: {
+                const from = anyPort(&address);
+                break :udp .{ .udp = .{ .address = address, .socket = .init(try from.bind(io, .{ .mode = .dgram })) } };
+            },
         };
         return .{ .buffer = buffer, .to = to, .options = options };
     }
@@ -156,13 +159,19 @@ pub const SyslogSink = struct {
 
     fn send(self: *SyslogSink, io: Io, message: []const u8) SendError!void {
         switch (self.to) {
-            .unix => |*sender| try sending.unix(io, sender, message, self.options.patience),
+            .unix => |*sender| try sending.unix(io, sender, .{ .bytes = message }, self.options.patience),
             .udp => |*udp| try udp.socket.borrow().send(io, &udp.address, message),
         }
     }
 
     fn flush(_: *Sink, _: Io) Sink.WriteError!void {}
 };
+
+const Socket = aegis.own.OwnedIo(Io.net.Socket, closeSocket);
+
+fn closeSocket(socket: *Io.net.Socket, io: Io) void {
+    socket.close(io);
+}
 
 fn localPath() ?[]const u8 {
     return switch (os) {
@@ -173,10 +182,10 @@ fn localPath() ?[]const u8 {
 }
 
 /// Any port of any address of the family `address` is of.
-fn anyPort(address: *const Io.net.IpAddress) *const Io.net.IpAddress {
+fn anyPort(address: *const Io.net.IpAddress) Io.net.IpAddress {
     return switch (address.*) {
-        .ip4 => &.{ .ip4 = .unspecified(0) },
-        .ip6 => &.{ .ip6 = .unspecified(0) },
+        .ip4 => .{ .ip4 = .unspecified(0) },
+        .ip6 => .{ .ip6 = .unspecified(0) },
     };
 }
 
@@ -230,7 +239,7 @@ fn put(w: *Writer, record: *const Record, options: SyslogSink.Options, form: For
                 else => try w.writeByte('-'),
             };
             try w.writeByte(' ');
-            try printable(w, options.hostname orelse "-", 255);
+            try printable(w, options.hostname orelse "", 255);
             try w.writeByte(' ');
             try identifier(w, options.identifier);
             try w.print(" {d} - - ", .{process});
@@ -240,11 +249,12 @@ fn put(w: *Writer, record: *const Record, options: SyslogSink.Options, form: For
 }
 
 fn identifier(w: *Writer, name: []const u8) Writer.Error!void {
-    try printable(w, if (name.len == 0) "-" else name, 48);
+    try printable(w, name, 48);
 }
 
-/// `name` as printable ASCII without a space, at most `most` of it.
+/// `name` as printable ASCII without a space, at most `most` of it, and `-` for none.
 fn printable(w: *Writer, name: []const u8, most: usize) Writer.Error!void {
+    if (name.len == 0) return w.writeByte('-');
     for (name[0..@min(name.len, most)]) |byte| try w.writeByte(if (byte > ' ' and byte < 0x7f) byte else '_');
 }
 
@@ -266,6 +276,8 @@ test "a message in the form of a daemon's own machine, and in RFC 5424's" {
     try testing.expectEqualStrings("<28>Nov  7 10:02:10 my_shop[4711]: http: slow n=1", rendered(&buffer, .{ .n = 1 }, .{ .identifier = "my shop", .facility = .daemon }, .rfc3164));
     try testing.expectEqualStrings("<132>1 2023-11-07T10:02:10.123456Z - shop 4711 - - http: slow n=1", rendered(&buffer, .{ .n = 1 }, .{ .identifier = "shop", .facility = .local0 }, .rfc5424));
     try testing.expectEqualStrings("<12>1 2023-11-07T10:02:10.123456Z web-1 shop 4711 - - http: slow to=\"a\\x0a<0>b\"", rendered(&buffer, .{ .to = "a\n<0>b" }, .{ .identifier = "shop", .hostname = "web-1" }, .rfc5424));
+    // A name of nothing is none: the parts are told by their place.
+    try testing.expectEqualStrings("<12>1 2023-11-07T10:02:10.123456Z - - 4711 - - http: slow", rendered(&buffer, .{}, .{ .identifier = "", .hostname = "" }, .rfc5424));
 }
 
 test "a message past its buffer is cut between two characters, and says so" {
