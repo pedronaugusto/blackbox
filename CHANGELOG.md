@@ -5,6 +5,8 @@ All notable changes to blackbox are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2027-01-01
+
 ### Breaking
 
 - `blackbox.Logger.Options` has one more field with a default, `tail`, and `blackbox.Logger.Status` one more, `not_in_tail`.
@@ -12,6 +14,10 @@ All notable changes to blackbox are documented here. The format follows
 ### Added
 
 - `blackbox.Logger.tail` writes the newest records, held in memory with `Options.tail`, from a panic's or a fault's handler: it allocates nothing, takes no lock and waits for no thread, so it may be called with any thread stopped in the middle of a log call.
+
+### Changed
+
+- Developed on preflight 0.28.1.
 
 ## [0.4.0] - 2027-01-01
 
